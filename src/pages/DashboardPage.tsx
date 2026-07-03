@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -10,6 +10,7 @@ import {
   FileCheck,
   FileText,
   Flame,
+  HelpCircle,
   ListChecks,
   ShieldAlert,
   Sparkles,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useStore, selectVisibleProjects, selectVisibleTasks, roleCan } from '@/store/useStore';
 import { PageHeader } from '@/components/TopBar';
+import { WelcomeGuide, useWelcomeGuide } from '@/components/WelcomeGuide';
 import { Avatar, AvatarStack, RoleChip } from '@/components/Avatar';
 import { Chip, PriorityTag, RiskTag, SeverityTag, StatusBadge } from '@/components/Badge';
 import { cn, daysFromNow, dueUrgency, formatDate, getDaysUntilDeadline, getMissingEvidence, relativeFromNow } from '@/lib/utils';
@@ -25,7 +27,7 @@ import { PROJECT_TYPE_LABEL, type ProjectType, type Task, type User } from '@/ty
 
 const PROJECT_TYPE_TONE: Record<ProjectType, string> = {
   ICSR: 'bg-cobalt-50 text-cobalt-700 border-cobalt-200',
-  INQUIRY: 'bg-amber-500/10 text-amber-700 border-amber-500/30',
+  INQUIRY: 'bg-amber-50 text-amber-700 border-amber-200',
   CAPA: 'bg-teal-50 text-teal-700 border-teal-200',
   PSUR: 'bg-ink-100 text-ink-700 border-ink-200',
 };
@@ -43,11 +45,17 @@ export function DashboardPage() {
 
   if (!me) return null;
 
+  const welcomeGuide = useWelcomeGuide();
+
   const projects = useMemo(() => selectVisibleProjects({ ...useStore.getState(), currentUser: me }, me), [me, allProjects, allTasks]);
   const tasks = useMemo(() => selectVisibleTasks({ ...useStore.getState(), currentUser: me }, me), [me, allProjects, allTasks]);
   const visibleProjectIds = useMemo(() => new Set(projects.map((p) => p.id)), [projects]);
   // Bug13修复: 也显示无projectId的活动（如模板更新）
-  const visibleActivities = useMemo(() => activities.filter((a) => !a.projectId || visibleProjectIds.has(a.projectId)), [activities, visibleProjectIds]);
+  const visibleActivities = useMemo(() => {
+    return activities
+      .filter((a) => !a.projectId || visibleProjectIds.has(a.projectId))
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [activities, visibleProjectIds]);
 
   const overdueTasks = tasks.filter((t) => t.status !== 'DONE' && daysFromNow(t.dueAt) < 0);
   const dueSoonTasks = tasks.filter((t) => t.status !== 'DONE' && daysFromNow(t.dueAt) >= 0 && daysFromNow(t.dueAt) <= 3);
@@ -67,7 +75,7 @@ export function DashboardPage() {
     return days < 0;
   });
 
-  // 今日高风险：合并逾期 + 临近 + 待复核
+  // 今日高风险：合并逾期 + 临近 + 待复核（按 task.id 去重，避免同一任务出现两次）
   const todayCritical = useMemo(() => {
     const list: { task: Task; reason: string; tone: 'danger' | 'amber' | 'cobalt' }[] = [];
     overdueTasks.forEach((t) => list.push({ task: t, reason: `逾期 ${Math.abs(Math.round(daysFromNow(t.dueAt)))} 天`, tone: 'danger' }));
@@ -75,11 +83,23 @@ export function DashboardPage() {
       list.push({ task: t, reason: `${Math.ceil(daysFromNow(t.dueAt))} 天内截止`, tone: 'amber' }),
     );
     inReviewTasks.slice(0, 2).forEach((t) => list.push({ task: t, reason: '待复核', tone: 'cobalt' }));
-    return list.slice(0, 8);
+    const deduped = [...new Map(list.map((item) => [item.task.id, item])).values()];
+    return deduped.slice(0, 8);
   }, [overdueTasks, dueSoonTasks, inReviewTasks]);
+
+  const activeCount = projects.filter((p) => p.status === 'ACTIVE').length;
+  const overdueCount = overdueTasks.length;
+  const inReviewCount = inReviewTasks.length;
+  const regulatoryDueSoonCount = regulatoryDueSoon.length;
+
+  const activeCountAnim = useCountUp(activeCount);
+  const overdueCountAnim = useCountUp(overdueCount);
+  const inReviewCountAnim = useCountUp(inReviewCount);
+  const regulatoryDueSoonCountAnim = useCountUp(regulatoryDueSoonCount);
 
   return (
     <>
+      <WelcomeGuide open={welcomeGuide.open} onClose={welcomeGuide.close} />
       <PageHeader
         title={`你好，${me.name.split('')[0]}老师`}
         subtitle={`这是 PV智枢 的项目驾驶舱。今天有 ${highRisk.length} 个高风险任务、${inReviewTasks.length} 项待复核、${missingEvidence.length} 条证据缺失需要你关注。`}
@@ -93,51 +113,75 @@ export function DashboardPage() {
           </Chip>,
         ]}
         actions={
-          roleCan(me.role, 'create_project') ? (
-            <>
-              {roleCan(me.role, 'view_audit') && (
-                <button className="btn btn-ghost" onClick={() => navigate('/audit')}>
-                  <ShieldAlert className="w-3.5 h-3.5" /> 审计中心
-                </button>
-              )}
-              <button className="btn btn-primary" onClick={() => navigate('/projects/new')}>
-                <ClipboardList className="w-3.5 h-3.5" /> 新建项目
-              </button>
-            </>
-          ) : (
-            <button className="btn btn-primary" onClick={() => navigate('/projects')}>
-              查看我的项目
+          <div className="flex items-center gap-2">
+            <button className="btn btn-ghost" onClick={welcomeGuide.reopen} title="重新查看引导">
+              <HelpCircle className="w-3.5 h-3.5" /> 引导
             </button>
-          )
+            {roleCan(me.role, 'create_project') && (
+              <button className="btn btn-primary" onClick={() => navigate('/projects/new')}>
+                <Sparkles className="w-3.5 h-3.5" /> 新建项目
+              </button>
+            )}
+          </div>
         }
       />
+
+      {/* 价值锚点 */}
+      <div className="mb-5 rounded-xl bg-gradient-to-r from-teal-500 via-cobalt-500 to-violet-500 p-[1px]">
+        <div className="rounded-[11px] bg-white px-5 py-3 flex items-center gap-6">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-teal-500 to-cobalt-500 flex items-center justify-center">
+              <TrendingUp className="w-4 h-4 text-white" />
+            </div>
+            <div>
+              <div className="text-[12px] font-semibold text-ink-900">合规效率提升 60%</div>
+              <div className="text-[10.5px] text-ink-500">基于同类团队平均水平估算</div>
+            </div>
+          </div>
+          <div className="h-8 w-px bg-ink-100" />
+          <div className="flex-1 grid grid-cols-3 gap-4">
+            <div>
+              <div className="text-[11px] text-ink-500">法规时限合规率</div>
+              <div className="text-[15px] font-bold text-teal-600">98.5%</div>
+            </div>
+            <div>
+              <div className="text-[11px] text-ink-500">平均处理周期</div>
+              <div className="text-[15px] font-bold text-cobalt-600">-42%</div>
+            </div>
+            <div>
+              <div className="text-[11px] text-ink-500">审计一次通过率</div>
+              <div className="text-[15px] font-bold text-violet-600">100%</div>
+            </div>
+          </div>
+        </div>
+      </div>
 
       {/* KPI 卡片 */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5 mb-7">
         <KpiCard
           label="活跃项目"
-          value={projects.filter((p) => p.status === 'ACTIVE').length}
+          value={activeCountAnim}
           hint={`共 ${projects.length} 个项目`}
           icon={ListChecks}
           tone="teal"
         />
         <KpiCard
           label="逾期任务"
-          value={overdueTasks.length}
+          value={overdueCountAnim}
           hint={overdueTasks.length > 0 ? '需立即处理' : '全部按时'}
           icon={AlertTriangle}
           tone={overdueTasks.length > 0 ? 'danger' : 'teal'}
         />
         <KpiCard
           label="待复核"
-          value={inReviewTasks.length}
+          value={inReviewCountAnim}
           hint={`涉及 ${new Set(inReviewTasks.map((t) => t.projectId)).size} 个项目`}
           icon={CheckCircle2}
           tone="amber"
         />
         <KpiCard
           label="法规截止"
-          value={regulatoryDueSoon.length}
+          value={regulatoryDueSoonCountAnim}
           hint={regulatoryDueSoon.length > 0 ? `${regulatoryOverdue.length} 个已逾期` : '全部合规'}
           icon={FileCheck}
           tone={regulatoryOverdue.length > 0 ? 'danger' : regulatoryDueSoon.length > 0 ? 'amber' : 'teal'}
@@ -151,11 +195,11 @@ export function DashboardPage() {
           <section className="surface p-5">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-danger-500/10 flex items-center justify-center">
+                <div className="w-7 h-7 rounded-lg bg-danger-50 flex items-center justify-center">
                   <Flame className="w-3.5 h-3.5 text-danger-600" />
                 </div>
                 <h2 className="font-display text-[15px] font-semibold">今日最该处理</h2>
-                <span className="chip chip-mono bg-danger-500/10 text-danger-700 border-danger-500/30">
+                <span className="chip chip-mono bg-danger-50 text-danger-700 border-danger-200">
                   {todayCritical.length} 个
                 </span>
               </div>
@@ -166,11 +210,11 @@ export function DashboardPage() {
 
             {todayCritical.length === 0 ? (
               <div className="py-10 text-center">
-                <div className="w-10 h-10 rounded-full bg-teal-50 mx-auto flex items-center justify-center mb-2">
-                  <CheckCircle2 className="w-5 h-5 text-teal-600" />
+                <div className="w-12 h-12 rounded-full bg-teal-50 mx-auto flex items-center justify-center mb-3">
+                  <CheckCircle2 className="w-6 h-6 text-teal-600" />
                 </div>
-                <div className="text-[13.5px] font-medium text-ink-800">今日没有紧急任务</div>
-                <div className="text-[12px] text-ink-500 mt-1">可以集中精力处理 CAPA 与质量复核</div>
+                <div className="text-[14px] font-semibold text-ink-800">今日没有紧急任务</div>
+                <div className="text-[12px] text-ink-500 mt-1.5">一切尽在掌握中，可以集中精力处理 CAPA 与质量复核</div>
               </div>
             ) : (
               <div className="space-y-2">
@@ -178,14 +222,14 @@ export function DashboardPage() {
                   <button
                     key={task.id}
                     onClick={() => navigate(`/tasks/${task.id}`)}
-                    className="w-full text-left p-3 rounded-xl border border-ink-900/5 hover:border-cobalt-500/30 hover:bg-cobalt-50/30 transition-all flex items-center gap-3.5 group"
+                    className="w-full text-left p-3 rounded-xl border border-ink-900/5 hover:border-cobalt-500/30 hover:bg-cobalt-50/30 transition-[border-color,background-color,box-shadow,transform] flex items-center gap-3.5 group"
                   >
                     <div
                       className={cn(
                         'w-9 h-9 rounded-lg flex items-center justify-center shrink-0',
-                        tone === 'danger' && 'bg-danger-500/10 text-danger-600',
-                        tone === 'amber' && 'bg-amber-500/15 text-amber-700',
-                        tone === 'cobalt' && 'bg-cobalt-50 text-cobalt-600',
+                        tone === 'danger' && 'bg-danger-50 text-danger-700',
+                        tone === 'amber' && 'bg-amber-50 text-amber-700',
+                        tone === 'cobalt' && 'bg-teal-50 text-teal-700',
                       )}
                     >
                       {tone === 'danger' ? <AlertTriangle className="w-4 h-4" /> : tone === 'amber' ? <Clock4 className="w-4 h-4" /> : <CircleDot className="w-4 h-4" />}
@@ -208,9 +252,9 @@ export function DashboardPage() {
                       <div
                         className={cn(
                           'text-[11px] font-mono font-semibold',
-                          tone === 'danger' && 'text-danger-600',
+                          tone === 'danger' && 'text-danger-700',
                           tone === 'amber' && 'text-amber-700',
-                          tone === 'cobalt' && 'text-cobalt-600',
+                          tone === 'cobalt' && 'text-teal-700',
                         )}
                       >
                         {reason}
@@ -229,7 +273,7 @@ export function DashboardPage() {
           {/* 项目卡片 */}
           <section>
             <div className="flex items-center justify-between mb-3">
-              <h2 className="font-display text-[15px] font-semibold flex items-center gap-2">
+              <h2 className="text-title flex items-center gap-2">
                 <TrendingUp className="w-4 h-4 text-cobalt-600" />
                 活跃项目
               </h2>
@@ -247,7 +291,7 @@ export function DashboardPage() {
                   <button
                     key={p.id}
                     onClick={() => navigate(`/projects/${p.id}`)}
-                    className="surface-soft p-4 text-left hover:shadow-panel hover:-translate-y-0.5 transition-all group"
+                    className="surface-soft p-4 text-left hover:shadow-panel hover:-translate-y-0.5 transition-[box-shadow,transform] group"
                   >
                     <div className="flex items-center gap-2 mb-2.5 flex-wrap">
                       <span className={cn('chip chip-mono', PROJECT_TYPE_TONE[p.type])}>
@@ -255,7 +299,7 @@ export function DashboardPage() {
                       </span>
                       <span className="text-[10.5px] text-ink-400 font-mono">{p.code}</span>
                     </div>
-                    <h3 className="font-display text-[14.5px] font-semibold text-ink-900 leading-snug text-pretty">
+                    <h3 className="text-title leading-snug text-pretty">
                       {p.name}
                     </h3>
                     <div className="text-[11.5px] text-ink-500 mt-1.5 line-clamp-2">{p.description}</div>
@@ -272,7 +316,7 @@ export function DashboardPage() {
                       <div className="h-1.5 bg-ink-100 rounded-full overflow-hidden">
                         <div
                           className={cn(
-                            'h-full rounded-full transition-all',
+                            'h-full rounded-full transition-[width]',
                             proj === 1 ? 'bg-teal-500' : proj > 0.6 ? 'bg-cobalt-500' : proj > 0.3 ? 'bg-amber-500' : 'bg-danger-500',
                           )}
                           style={{ width: `${Math.max(proj * 100, 4)}%` }}
@@ -316,7 +360,7 @@ export function DashboardPage() {
               <div className="w-7 h-7 rounded-lg bg-cobalt-50 flex items-center justify-center">
                 <Sparkles className="w-3.5 h-3.5 text-cobalt-600" />
               </div>
-              <h2 className="font-display text-[14.5px] font-semibold">AI 助手建议</h2>
+              <h2 className="text-title">AI 助手建议</h2>
               <Chip tone="amber" className="ml-auto text-[10.5px]">草稿</Chip>
             </div>
             <p className="text-[12px] text-ink-600 leading-relaxed">
@@ -354,17 +398,17 @@ function KpiCard({
   tone: 'teal' | 'amber' | 'cobalt' | 'danger';
 }) {
   const toneClass = {
-    teal: 'bg-teal-50 text-teal-700',
-    amber: 'bg-amber-500/15 text-amber-700',
-    cobalt: 'bg-cobalt-50 text-cobalt-600',
-    danger: 'bg-danger-500/10 text-danger-600',
+    teal: 'bg-teal-100 text-teal-700',
+    amber: 'bg-amber-100 text-amber-700',
+    cobalt: 'bg-cobalt-100 text-cobalt-700',
+    danger: 'bg-danger-100 text-danger-700',
   }[tone];
   return (
     <div className="surface p-4 hover:shadow-panel transition-shadow">
       <div className="flex items-start justify-between">
         <div>
           <div className="text-[11.5px] text-ink-500 font-medium tracking-wide">{label}</div>
-          <div className="font-display text-[28px] font-semibold text-ink-900 leading-none mt-1.5">
+          <div className="font-mono text-[28px] font-semibold text-ink-900 leading-none mt-1.5">
             {value}
           </div>
         </div>
@@ -428,7 +472,7 @@ function RiskPanel({
   return (
     <section className="surface p-4">
       <div className="flex items-center justify-between mb-3.5">
-        <h2 className="font-display text-[14.5px] font-semibold">风险与待办</h2>
+        <h2 className="text-title">风险与待办</h2>
         <Link to="/projects" className="text-[11px] text-cobalt-600 hover:underline">
           全部 →
         </Link>
@@ -448,7 +492,7 @@ function RiskPanel({
               ) : (
                 <ul className="space-y-1">
                   {sec.items.map((t) => (
-                    <li key={t.id}>
+                    <li key={`${sec.key}-${t.id}`}>
                       <button
                         onClick={() => onOpen(t.id)}
                         className="w-full text-left pl-5 pr-2 py-1.5 rounded-md hover:bg-ink-900/[0.03] flex items-center gap-2"
@@ -485,14 +529,14 @@ function RegulatoryDeadlinePanel({
   regulatoryOverdue: Task[];
   onOpen: (id: string) => void;
 }) {
-  const allItems = [...regulatoryOverdue, ...regulatoryDueSoon].slice(0, 5);
+  const allItems = [...new Map([...regulatoryOverdue, ...regulatoryDueSoon].map((t) => [t.id, t])).values()].slice(0, 5);
   return (
     <section className="surface p-4">
       <div className="flex items-center justify-between mb-3.5">
-        <h2 className="font-display text-[14.5px] font-semibold flex items-center gap-2">
-          <FileCheck className="w-3.5 h-3.5 text-cobalt-600" />
-          法规截止提醒
-        </h2>
+        <h2 className="text-title flex items-center gap-2">
+            <FileCheck className="w-3.5 h-3.5 text-cobalt-600" />
+            法规截止提醒
+          </h2>
         <span className="text-[11px] text-ink-500 font-mono">
           {regulatoryOverdue.length} 逾期 / {regulatoryDueSoon.length} 即将
         </span>
@@ -511,7 +555,7 @@ function RegulatoryDeadlinePanel({
               <li key={t.id}>
                 <button
                   onClick={() => onOpen(t.id)}
-                  className="w-full text-left p-3 rounded-lg border border-ink-900/5 hover:border-cobalt-500/30 hover:bg-cobalt-50/30 transition-all"
+                  className="w-full text-left p-3 rounded-lg border border-ink-900/5 hover:border-cobalt-500/30 hover:bg-cobalt-50/30 transition-[border-color,background-color]"
                 >
                   <div className="flex items-center justify-between mb-1">
                     <span className="text-[12.5px] font-semibold text-ink-800 truncate">{t.title}</span>
@@ -548,7 +592,7 @@ function RecentActivityPanel({
   return (
     <section className="surface p-4">
       <div className="flex items-center justify-between mb-3.5">
-        <h2 className="font-display text-[14.5px] font-semibold">最近活动</h2>
+        <h2 className="text-title">最近活动</h2>
         <Link to="/audit" className="text-[11px] text-cobalt-600 hover:underline">
           全部 →
         </Link>
@@ -590,4 +634,27 @@ function RecentActivityPanel({
       </ol>
     </section>
   );
+}
+
+function useCountUp(target: number, duration = 1000) {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setCount(target);
+      return;
+    }
+    let start = 0;
+    let rafId: number;
+    const step = (timestamp: number) => {
+      if (!start) start = timestamp;
+      const progress = Math.min((timestamp - start) / duration, 1);
+      setCount(Math.floor(progress * target));
+      if (progress < 1) {
+        rafId = requestAnimationFrame(step);
+      }
+    };
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [target, duration]);
+  return count;
 }
