@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
+  AlertCircle,
   ArrowLeft,
   CalendarClock,
+  CheckCircle2,
   CheckSquare,
   ChevronDown,
   ClipboardList,
@@ -23,7 +25,7 @@ import { PageHeader } from '@/components/TopBar';
 import { Avatar, AvatarStack, RoleChip } from '@/components/Avatar';
 import { Chip, PriorityTag, RiskTag, SeverityTag, StatusBadge, StatusFlowBar } from '@/components/Badge';
 import { KanbanBoard } from '@/components/KanbanBoard';
-import { cn, daysFromNow, dueUrgency, formatDate, getMissingEvidence, isOverdue, relativeFromNow } from '@/lib/utils';
+import { cn, daysFromNow, dueUrgency, formatDate, getMissingEvidence, isOverdue, relativeFromNow, safeStorage } from '@/lib/utils';
 import { exportTasksToCSV, parseCSVFile, autoMapColumns } from '@/lib/csv';
 import {
   PROJECT_TYPE_LABEL,
@@ -86,7 +88,7 @@ export function ProjectDetailPage() {
 
   const [tab, setTab] = useState<Tab>('overview');
   const [viewMode, setViewMode] = useState<'list' | 'kanban'>(() => {
-    return (localStorage.getItem('pv-view-mode') as 'list' | 'kanban') || 'list';
+    return (safeStorage.get('pv-view-mode') as 'list' | 'kanban') || 'list';
   });
   const [statusFilter, setStatusFilter] = useState<TaskStatus | 'ALL'>('ALL');
   const [showAdvancedSearch, setShowAdvancedSearch] = useState(false);
@@ -111,6 +113,15 @@ export function ProjectDetailPage() {
   // Batch operation
   const [batchAction, setBatchAction] = useState<{ type: 'assign' | 'risk' | 'dueDate'; value: string } | null>(null);
   const [showBatchConfirm, setShowBatchConfirm] = useState(false);
+
+  // New task dialog
+  const [showNewTask, setShowNewTask] = useState(false);
+  const [newTaskTitle, setNewTaskTitle] = useState('');
+  const [newTaskDesc, setNewTaskDesc] = useState('');
+  const [newTaskAssignee, setNewTaskAssignee] = useState('');
+  const [newTaskDue, setNewTaskDue] = useState('');
+  const [newTaskPriority, setNewTaskPriority] = useState<RiskLevel>('MEDIUM');
+  const createTask = useStore((s) => s.createTask);
 
   // Bug1修复: 所有useMemo必须在早期return之前
   const filteredTasks = useMemo(() => {
@@ -143,6 +154,33 @@ export function ProjectDetailPage() {
     return new Set([...selectedTaskIds].filter((id) => filteredTasks.some((t) => t.id === id)));
   }, [selectedTaskIds, filteredTasks]);
 
+  // 筛选条件变化后自动清理selectedTaskIds
+  useEffect(() => {
+    if (selectedTaskIds.size !== validSelectedTaskIds.size) {
+      setSelectedTaskIds(validSelectedTaskIds);
+      setShowBatchBar(validSelectedTaskIds.size > 0);
+    }
+  }, [validSelectedTaskIds, selectedTaskIds]);
+
+  // 证据完整度统计（必须在早期return之前）
+  const evidenceStats = useMemo(() => {
+    if (!project) return { taskEvidenceList: [], totalUploaded: 0, totalRequired: 0, completeCount: 0, overallRate: 1 };
+    const taskEvidenceList = tasks.map((t) => {
+      const isComplete =
+        t.requiredEvidence.length === 0 ||
+        t.requiredEvidence.every((e) => t.evidenceUploaded.includes(e));
+      const uploaded = t.evidenceUploaded.length;
+      const required = t.requiredEvidence.length;
+      const rate = required === 0 ? 1 : uploaded / required;
+      return { task: t, isComplete, uploaded, required, rate };
+    });
+    const totalUploaded = taskEvidenceList.reduce((s, e) => s + e.uploaded, 0);
+    const totalRequired = taskEvidenceList.reduce((s, e) => s + e.required, 0);
+    const completeCount = taskEvidenceList.filter((e) => e.isComplete).length;
+    const overallRate = totalRequired === 0 ? 1 : totalUploaded / totalRequired;
+    return { taskEvidenceList, totalUploaded, totalRequired, completeCount, overallRate };
+  }, [project, tasks]);
+
   if (!project) {
     return (
       <div className="surface p-10 text-center">
@@ -174,7 +212,7 @@ export function ProjectDetailPage() {
 
   const toggleViewMode = (mode: 'list' | 'kanban') => {
     setViewMode(mode);
-    localStorage.setItem('pv-view-mode', mode);
+    safeStorage.set('pv-view-mode', mode);
   };
 
   const toggleTaskSelection = (taskId: string) => {
@@ -359,8 +397,8 @@ export function ProjectDetailPage() {
                 <Download className="w-3.5 h-3.5" /> 导出审计包
               </button>
             )}
-            {roleCan(me.role, 'create_project') && (
-              <button className="btn btn-primary">
+            {(me.role === 'PM' || me.role === 'ADMIN' || me.role === 'PROCESSOR') && (
+              <button className="btn btn-primary" onClick={() => { setShowNewTask(true); setNewTaskTitle(''); setNewTaskDesc(''); setNewTaskAssignee(me.id); setNewTaskDue(''); setNewTaskPriority('MEDIUM'); }}>
                 <Plus className="w-3.5 h-3.5" /> 新建任务
               </button>
             )}
@@ -385,7 +423,7 @@ export function ProjectDetailPage() {
         </div>
         <div className="h-2 bg-ink-100 rounded-full overflow-hidden">
           <div
-            className="h-full bg-gradient-to-r from-cobalt-500 to-teal-500 rounded-full transition-all"
+            className="h-full bg-gradient-to-r from-cobalt-500 to-teal-500 rounded-full transition-[width]"
             style={{ width: `${Math.max(progress * 100, 4)}%` }}
           />
         </div>
@@ -433,7 +471,7 @@ export function ProjectDetailPage() {
             <div className="mt-4 pt-3 border-t border-ink-900/5">
               <div className="text-[11.5px] font-semibold text-ink-700 mb-2">最新提交</div>
               <div className="space-y-2">
-                {project.submissions
+                {[...project.submissions]
                   .sort((a, b) => new Date(b.submitDate).getTime() - new Date(a.submitDate).getTime())
                   .slice(0, 2)
                   .map((sub) => (
@@ -475,6 +513,7 @@ export function ProjectDetailPage() {
       </div>
 
       {tab === 'overview' && (
+        <>
         <div className="grid grid-cols-1 lg:grid-cols-[1.4fr_1fr] gap-5">
           <section className="surface p-5">
             <h3 className="font-display text-[14.5px] font-semibold mb-3">关键任务</h3>
@@ -487,7 +526,7 @@ export function ProjectDetailPage() {
                   <button
                     key={t.id}
                     onClick={() => navigate(`/tasks/${t.id}`)}
-                    className="w-full text-left p-3 rounded-lg border border-ink-900/5 hover:border-cobalt-500/30 hover:bg-cobalt-50/30 transition-all flex items-center gap-3"
+                    className="w-full text-left p-3 rounded-lg border border-ink-900/5 hover:border-cobalt-500/30 hover:bg-cobalt-50/30 transition-[border-color,background-color] flex items-center gap-3"
                   >
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1">
@@ -560,6 +599,16 @@ export function ProjectDetailPage() {
             )}
           </div>
         </div>
+
+        {/* 审计准备度 / 合规就绪度 */}
+        <AuditReadinessCard
+          tasks={tasks}
+          evidenceStats={evidenceStats}
+        />
+
+        {/* 证据完整度仪表盘 */}
+        <EvidenceDashboard stats={evidenceStats} navigate={navigate} />
+        </>
       )}
 
       {tab === 'tasks' && (
@@ -636,16 +685,29 @@ export function ProjectDetailPage() {
           {showAdvancedSearch && (
             <div className="mb-3 p-3 bg-ink-50 rounded-lg border border-ink-900/5">
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
-                <div>
+                <div className="lg:col-span-2">
                   <label className="field-label text-[10.5px]">负责人</label>
-                  <select
-                    multiple
-                    className="field-select text-[11px] min-h-[60px]"
-                    value={advAssigneeIds}
-                    onChange={(e) => setAdvAssigneeIds(Array.from(e.target.selectedOptions).map((o) => o.value))}
-                  >
-                    {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-                  </select>
+                  <div className="flex flex-wrap gap-1.5 p-2 bg-white border border-ink-900/10 rounded-md min-h-[40px]">
+                    {users.length === 0 && <span className="text-[11px] text-ink-400 px-1">无用户</span>}
+                    {users.map((u) => {
+                      const selected = advAssigneeIds.includes(u.id);
+                      return (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => setAdvAssigneeIds((prev) => prev.includes(u.id) ? prev.filter((x) => x !== u.id) : [...prev, u.id])}
+                          className={cn(
+                            'chip text-[11px] cursor-pointer transition-[background-color,color,border-color]',
+                            selected
+                              ? 'bg-cobalt-50 text-cobalt-700 border-cobalt-200'
+                              : 'bg-ink-50 text-ink-600 border-ink-100 hover:bg-ink-100',
+                          )}
+                        >
+                          {u.name}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
                 <div>
                   <label className="field-label text-[10.5px]">截止日范围</label>
@@ -697,7 +759,7 @@ export function ProjectDetailPage() {
           <div className="flex items-center gap-1.5 mb-3 px-2 flex-wrap">
             <span className="text-[11.5px] text-ink-500 mr-1.5">状态</span>
             {(['ALL', 'NOT_STARTED', 'IN_PROGRESS', 'IN_REVIEW', 'NEEDS_INFO', 'DONE'] as const).map((s) => (
-              <button key={s} onClick={() => setStatusFilter(s)} className={cn('chip transition-all', statusFilter === s ? 'bg-ink-900 text-white border-ink-900' : 'bg-ink-100 text-ink-600 border-ink-100 hover:bg-ink-200')}>
+              <button key={s} onClick={() => setStatusFilter(s)} className={cn('chip transition-[background-color,color,border-color]', statusFilter === s ? 'bg-ink-900 text-white border-ink-900' : 'bg-ink-100 text-ink-600 border-ink-100 hover:bg-ink-200')}>
                 {s === 'ALL' ? '全部' : TASK_STATUS_LABEL[s]}
               </button>
             ))}
@@ -728,7 +790,7 @@ export function ProjectDetailPage() {
                   </thead>
                   <tbody>
                     {filteredTasks.map((t) => (
-                      <tr key={t.id} className="border-b border-ink-900/5 hover:bg-ink-50 cursor-pointer" onClick={() => navigate(`/tasks/${t.id}`)}>
+                      <tr key={t.id} className="border-b border-ink-900/5 hover:bg-cobalt-50/40 hover:border-cobalt-500/20 cursor-pointer transition-colors border-l-2 border-l-transparent hover:border-l-cobalt-500" onClick={() => navigate(`/tasks/${t.id}`)}>
                         {canBatch && (
                           <td className="px-3 py-2.5" onClick={(e) => { e.stopPropagation(); toggleTaskSelection(t.id); }}>
                             <input type="checkbox" checked={validSelectedTaskIds.has(t.id)} onChange={() => {}} />
@@ -767,19 +829,19 @@ export function ProjectDetailPage() {
 
               {/* Batch operation floating bar */}
               {canBatch && showBatchBar && validSelectedTaskIds.size > 0 && (
-                <div className="sticky bottom-0 left-0 right-0 bg-ink-900 text-white rounded-lg shadow-panel p-3 mt-3 flex items-center gap-3 flex-wrap">
-                  <span className="text-[12px] font-medium">已选择 {validSelectedTaskIds.size} 个任务</span>
-                  <select className="text-[11px] bg-ink-800 text-white border border-ink-700 rounded px-2 py-1" value={batchAction?.type === 'assign' ? batchAction.value : ''} onChange={(e) => setBatchAction({ type: 'assign', value: e.target.value })}>
+                <div className="sticky bottom-0 left-0 right-0 bg-white border-t border-ink-900/10 rounded-lg shadow-panel p-3 mt-3 flex items-center gap-3 flex-wrap">
+                  <span className="text-[12px] font-medium text-ink-900">已选择 {validSelectedTaskIds.size} 个任务</span>
+                  <select className="text-[11px] bg-white text-ink-800 border border-ink-900/15 rounded px-2 py-1" value={batchAction?.type === 'assign' ? batchAction.value : ''} onChange={(e) => setBatchAction({ type: 'assign', value: e.target.value })}>
                     <option value="">分配负责人...</option>
                     {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
                   </select>
-                  <select className="text-[11px] bg-ink-800 text-white border border-ink-700 rounded px-2 py-1" value={batchAction?.type === 'risk' ? batchAction.value : ''} onChange={(e) => setBatchAction({ type: 'risk', value: e.target.value })}>
+                  <select className="text-[11px] bg-white text-ink-800 border border-ink-900/15 rounded px-2 py-1" value={batchAction?.type === 'risk' ? batchAction.value : ''} onChange={(e) => setBatchAction({ type: 'risk', value: e.target.value })}>
                     <option value="">调整风险...</option>
                     <option value="HIGH">高</option>
                     <option value="MEDIUM">中</option>
                     <option value="LOW">低</option>
                   </select>
-                  <select className="text-[11px] bg-ink-800 text-white border border-ink-700 rounded px-2 py-1" value={batchAction?.type === 'dueDate' ? batchAction.value : ''} onChange={(e) => setBatchAction({ type: 'dueDate', value: e.target.value })}>
+                  <select className="text-[11px] bg-white text-ink-800 border border-ink-900/15 rounded px-2 py-1" value={batchAction?.type === 'dueDate' ? batchAction.value : ''} onChange={(e) => setBatchAction({ type: 'dueDate', value: e.target.value })}>
                     <option value="">截止日调整...</option>
                     <option value="1">+1天</option>
                     <option value="3">+3天</option>
@@ -787,7 +849,7 @@ export function ProjectDetailPage() {
                     <option value="14">+14天</option>
                   </select>
                   <button onClick={executeBatch} disabled={!batchAction || !batchAction.value} className="btn btn-primary text-[12px] disabled:opacity-50">执行</button>
-                  <button onClick={() => { setSelectedTaskIds(new Set()); setShowBatchBar(false); setBatchAction(null); }} className="btn btn-ghost text-[12px] text-white hover:bg-ink-800">取消</button>
+                  <button onClick={() => { setSelectedTaskIds(new Set()); setShowBatchBar(false); setBatchAction(null); }} className="btn btn-ghost text-[12px]">取消</button>
                 </div>
               )}
             </>
@@ -920,6 +982,95 @@ export function ProjectDetailPage() {
           </ol>
         </section>
       )}
+
+      {/* New Task Dialog */}
+      {showNewTask && (
+        <div className="fixed inset-0 bg-ink-900/40 flex items-center justify-center z-50" onClick={() => setShowNewTask(false)}>
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full mx-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between p-5 border-b border-ink-900/5">
+              <h3 className="font-display text-[15px] font-semibold">新建任务</h3>
+              <button onClick={() => setShowNewTask(false)} className="text-ink-400 hover:text-ink-700"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="p-5 space-y-4">
+              <div className="field">
+                <label className="field-label">任务标题 <span className="text-danger-600">*</span></label>
+                <input
+                  className="field-input"
+                  value={newTaskTitle}
+                  onChange={(e) => setNewTaskTitle(e.target.value)}
+                  placeholder="请输入任务标题"
+                  autoFocus
+                />
+              </div>
+              <div className="field">
+                <label className="field-label">任务描述</label>
+                <textarea
+                  className="field-textarea"
+                  value={newTaskDesc}
+                  onChange={(e) => setNewTaskDesc(e.target.value)}
+                  placeholder="简要描述任务内容和要求…"
+                  rows={3}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="field">
+                  <label className="field-label">负责人</label>
+                  <select className="field-select" value={newTaskAssignee} onChange={(e) => setNewTaskAssignee(e.target.value)}>
+                    {users.map((u) => (
+                      <option key={u.id} value={u.id}>{u.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="field-label">截止日</label>
+                  <input type="date" className="field-input font-mono" value={newTaskDue} onChange={(e) => setNewTaskDue(e.target.value)} />
+                </div>
+              </div>
+              <div className="field">
+                <label className="field-label">风险等级</label>
+                <div className="flex items-center gap-2">
+                  {(['HIGH', 'MEDIUM', 'LOW'] as RiskLevel[]).map((r) => (
+                    <button
+                      key={r}
+                      onClick={() => setNewTaskPriority(r)}
+                      className={cn(
+                        'flex-1 py-1.5 rounded-lg border text-[12px] font-medium transition-colors',
+                        newTaskPriority === r
+                          ? r === 'HIGH' ? 'bg-danger-50 border-danger-200 text-danger-700'
+                          : r === 'MEDIUM' ? 'bg-amber-50 border-amber-200 text-amber-700'
+                          : 'bg-teal-50 border-teal-200 text-teal-700'
+                          : 'border-ink-900/10 text-ink-500 hover:border-ink-900/20'
+                      )}
+                    >
+                      {r === 'HIGH' ? '高' : r === 'MEDIUM' ? '中' : '低'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-ink-900/5">
+              <button onClick={() => setShowNewTask(false)} className="btn btn-ghost text-[12px]">取消</button>
+              <button
+                onClick={() => {
+                  if (!project) return;
+                  const t = createTask(project.id, {
+                    title: newTaskTitle,
+                    description: newTaskDesc,
+                    assigneeId: newTaskAssignee || undefined,
+                    dueAt: newTaskDue || undefined,
+                    priority: newTaskPriority,
+                  });
+                  if (t) setShowNewTask(false);
+                }}
+                disabled={!newTaskTitle.trim()}
+                className="btn btn-primary text-[12px] disabled:opacity-50"
+              >
+                创建任务
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }
@@ -982,5 +1133,236 @@ function EvidenceProgress({ task }: { task: Task }) {
         {have}/{need}
       </span>
     </div>
+  );
+}
+
+function EvidenceDashboard({
+  stats,
+  navigate,
+}: {
+  stats: {
+    taskEvidenceList: { task: Task; isComplete: boolean; uploaded: number; required: number; rate: number }[];
+    totalUploaded: number;
+    totalRequired: number;
+    completeCount: number;
+    overallRate: number;
+  };
+  navigate: ReturnType<typeof useNavigate>;
+}) {
+  const overallRate = stats.overallRate;
+  const colorClass =
+    overallRate >= 1 ? 'text-teal-500' : overallRate >= 0.8 ? 'text-amber-500' : 'text-danger-500';
+
+  return (
+    <div className="surface p-5 mt-5">
+      <h3 className="font-display text-[15px] font-semibold mb-4 flex items-center gap-2">
+        <FileCheck className="w-4 h-4 text-teal-600" /> 证据完整度
+      </h3>
+
+      {/* 顶部概要 */}
+      <div className="flex items-center gap-5 mb-5">
+        {/* SVG 环形进度图 */}
+        <div className="relative shrink-0">
+          <svg className="w-24 h-24 -rotate-90" viewBox="0 0 36 36">
+            <path
+              className="text-ink-100"
+              d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="3"
+            />
+            <path
+              className={colorClass}
+              d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="3"
+              strokeDasharray={`${Math.min(overallRate, 1) * 100}, 100`}
+              strokeLinecap="round"
+            />
+          </svg>
+          <div className="absolute inset-0 flex items-center justify-center">
+            <span className={cn('text-[15px] font-mono font-semibold', colorClass.replace('text-', 'text-'))}>
+              {Math.round(overallRate * 100)}%
+            </span>
+          </div>
+        </div>
+
+        {/* 右侧统计 */}
+        <div className="flex-1 space-y-3">
+          <div className="flex items-center gap-4">
+            <div>
+              <div className="text-[12px] text-ink-500">已上传 / 需上传</div>
+              <div className="text-[12px] font-mono font-semibold text-ink-900">
+                {stats.totalUploaded} / {stats.totalRequired}
+              </div>
+            </div>
+            <div>
+              <div className="text-[12px] text-ink-500">证据齐备任务</div>
+              <div className="text-[12px] font-mono font-semibold text-ink-900">
+                {stats.completeCount} / {stats.taskEvidenceList.length}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-3 text-[11px] text-ink-500">
+            <span className="flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-teal-500" /> &ge;100% teal
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-amber-500" /> &ge;80% amber
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-danger-500" /> &lt;80% danger
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* 各任务证据状态列表 */}
+      <div className="space-y-1">
+        {stats.taskEvidenceList.map(({ task: t, isComplete, uploaded, required, rate }) => {
+          const itemColorClass =
+            rate >= 1 ? 'text-teal-500' : rate >= 0.8 ? 'text-amber-500' : 'text-danger-500';
+          const itemBgClass =
+            rate >= 1 ? 'bg-teal-500' : rate >= 0.8 ? 'bg-amber-500' : 'bg-danger-500';
+          return (
+            <button
+              key={t.id}
+              onClick={() => navigate(`/tasks/${t.id}`)}
+              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-ink-900/[0.03] transition-colors text-left"
+            >
+              {/* 完成标记 */}
+              {isComplete ? (
+                <CheckCircle2 className="w-4 h-4 text-teal-500 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-danger-500 shrink-0" />
+              )}
+              {/* 任务名 */}
+              <div className="flex-1 min-w-0 text-[12.5px] text-ink-800 font-medium truncate">
+                {t.title}
+              </div>
+              {/* 已上传/需上传 */}
+              <div className={cn('text-[12px] font-mono font-semibold shrink-0', itemColorClass)}>
+                {uploaded}/{required}
+              </div>
+              {/* 进度条 */}
+              <div className="w-16 h-1.5 bg-ink-100 rounded-full overflow-hidden shrink-0">
+                <div
+                  className={cn('h-full rounded-full', itemBgClass)}
+                  style={{ width: `${Math.max(Math.min(rate, 1) * 100, 4)}%` }}
+                />
+              </div>
+            </button>
+          );
+        })}
+        {stats.taskEvidenceList.length === 0 && (
+          <div className="text-center py-6 text-[12.5px] text-ink-500">暂无任务数据</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function AuditReadinessCard({
+  tasks,
+  evidenceStats,
+}: {
+  tasks: Task[];
+  evidenceStats: { overallRate: number; completeCount: number };
+}) {
+  const totalTasks = tasks.length;
+  const doneTasks = tasks.filter((t) => t.status === 'DONE').length;
+  const taskCompletionRate = totalTasks === 0 ? 1 : doneTasks / totalTasks;
+  const evidenceRate = evidenceStats.overallRate;
+
+  const now = Date.now();
+  const overdueTasks = tasks.filter(
+    (t) => t.status !== 'DONE' && new Date(t.dueAt).getTime() < now,
+  ).length;
+  const onTimeRate = totalTasks === 0 ? 1 : (totalTasks - overdueTasks) / totalTasks;
+
+  const overallScore = Math.round(
+    (taskCompletionRate * 0.35 + evidenceRate * 0.4 + onTimeRate * 0.25) * 100,
+  );
+
+  let tone: 'teal' | 'amber' | 'danger';
+  let label: string;
+  if (overallScore >= 80) {
+    tone = 'teal';
+    label = '合规就绪';
+  } else if (overallScore >= 50) {
+    tone = 'amber';
+    label = '部分就绪';
+  } else {
+    tone = 'danger';
+    label = '需重点关注';
+  }
+
+  const metrics = [
+    { label: '任务完成率', value: `${Math.round(taskCompletionRate * 100)}%`, sub: `${doneTasks}/${totalTasks}` },
+    { label: '证据完整度', value: `${Math.round(evidenceRate * 100)}%`, sub: `${evidenceStats.completeCount} 项齐全` },
+    { label: '按时率', value: `${Math.round(onTimeRate * 100)}%`, sub: overdueTasks > 0 ? `${overdueTasks} 项逾期` : '无逾期' },
+  ];
+
+  const toneClass = {
+    teal: 'from-teal-500 to-emerald-500 text-teal-700 bg-teal-50 border-teal-100',
+    amber: 'from-amber-500 to-orange-500 text-amber-700 bg-amber-50 border-amber-100',
+    danger: 'from-danger-500 to-rose-500 text-danger-700 bg-danger-50 border-danger-100',
+  }[tone];
+
+  return (
+    <section className="surface p-5 mb-5">
+      <div className="flex items-center justify-between mb-4">
+        <div>
+          <h3 className="font-display text-[14.5px] font-semibold text-ink-900">审计准备度 / 合规就绪度</h3>
+          <p className="text-[11.5px] text-ink-500 mt-0.5">综合任务完成、证据完整性、按时率评估</p>
+        </div>
+        <span className={cn('chip font-semibold px-2.5 py-1', toneClass.split(' ').slice(2).join(' '))}>
+          <ShieldCheck className="w-3.5 h-3.5" /> {label}
+        </span>
+      </div>
+      <div className="flex items-center gap-6">
+        <div className="relative w-24 h-24 shrink-0">
+          <svg className="w-24 h-24 -rotate-90" viewBox="0 0 100 100">
+            <circle cx="50" cy="50" r="42" fill="none" stroke="currentColor" className="text-ink-100" strokeWidth="8" />
+            <circle
+              cx="50" cy="50" r="42"
+              fill="none"
+              stroke="url(#audit-grad)"
+              strokeWidth="8"
+              strokeLinecap="round"
+              strokeDasharray={`${overallScore * 2.64} 264`}
+            />
+            <defs>
+              <linearGradient id="audit-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stopColor={tone === 'teal' ? '#0d9488' : tone === 'amber' ? '#d97706' : '#dc2626'} />
+                <stop offset="100%" stopColor={tone === 'teal' ? '#059669' : tone === 'amber' ? '#ea580c' : '#e11d48'} />
+              </linearGradient>
+            </defs>
+          </svg>
+          <div className="absolute inset-0 flex flex-col items-center justify-center">
+            <div className="text-[22px] font-bold text-ink-900">{overallScore}</div>
+            <div className="text-[10px] text-ink-500 -mt-1">/ 100 分</div>
+          </div>
+        </div>
+        <div className="flex-1 grid grid-cols-3 gap-4">
+          {metrics.map((m) => (
+            <div key={m.label}>
+              <div className="text-[11px] text-ink-500 mb-1">{m.label}</div>
+              <div className="text-[18px] font-bold text-ink-900 leading-tight">{m.value}</div>
+              <div className="text-[10.5px] text-ink-400 mt-0.5">{m.sub}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+      {tasks.some((t) => t.regulatoryDeadline) && (
+        <div className="mt-4 pt-4 border-t border-ink-900/5 flex items-center justify-between">
+          <span className="text-[11.5px] text-ink-500">监管法定截止日</span>
+          <span className="text-[12px] font-mono font-semibold text-ink-700">
+            {tasks.find((t) => t.regulatoryDeadline)?.regulatoryDeadline?.split('T')[0] ?? '—'}
+          </span>
+        </div>
+      )}
+    </section>
   );
 }
