@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CalendarClock, Filter, Plus, Search, Users2 } from 'lucide-react';
+import { CalendarClock, Filter, FolderKanban, Plus, Search, Users2 } from 'lucide-react';
 import { useStore, selectVisibleProjects, selectVisibleTasks, roleCan } from '@/store/useStore';
 import { PageHeader } from '@/components/TopBar';
 import { AvatarStack, RoleChip } from '@/components/Avatar';
@@ -66,7 +66,7 @@ export function ProjectsPage() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="搜索项目名称 / 编号 / 产品"
-            className="w-full bg-ink-900/[0.03] border border-transparent focus:border-cobalt-500/40 focus:bg-white rounded-lg pl-9 pr-3 py-1.5 text-[12.5px] outline-none transition-all"
+            className="w-full bg-ink-900/[0.03] border border-transparent focus:border-cobalt-500/40 focus:bg-white rounded-lg pl-9 pr-3 py-1.5 text-[12.5px] outline-none transition-[border-color,background-color]"
           />
         </div>
         <div className="flex items-center gap-1.5">
@@ -77,7 +77,7 @@ export function ProjectsPage() {
               key={t}
               onClick={() => setType(t)}
               className={cn(
-                'chip transition-all',
+                'chip transition-[background-color,color,border-color]',
                 type === t
                   ? 'bg-ink-900 text-white border-ink-900'
                   : 'bg-ink-100 text-ink-600 border-ink-100 hover:bg-ink-200',
@@ -94,7 +94,7 @@ export function ProjectsPage() {
               key={s}
               onClick={() => setStatus(s)}
               className={cn(
-                'chip transition-all',
+                'chip transition-[background-color,color,border-color]',
                 status === s
                   ? 'bg-ink-900 text-white border-ink-900'
                   : 'bg-ink-100 text-ink-600 border-ink-100 hover:bg-ink-200',
@@ -116,7 +116,7 @@ export function ProjectsPage() {
             <button
               key={p.id}
               onClick={() => navigate(`/projects/${p.id}`)}
-              className="surface-soft p-5 text-left hover:shadow-pop hover:-translate-y-0.5 transition-all"
+              className="surface-soft p-5 text-left hover:shadow-pop hover:-translate-y-0.5 transition-[box-shadow,transform]"
             >
               <div className="flex items-center gap-2 mb-3 flex-wrap">
                 <span className={cn('chip chip-mono', TYPE_TONE[p.type])}>{PROJECT_TYPE_LABEL[p.type]}</span>
@@ -144,7 +144,7 @@ export function ProjectsPage() {
               <div className="mt-3 h-1.5 bg-ink-100 rounded-full overflow-hidden">
                 <div
                   className={cn(
-                    'h-full rounded-full transition-all',
+                    'h-full rounded-full transition-[width]',
                     progress === 1 ? 'bg-teal-500' : progress > 0.6 ? 'bg-cobalt-500' : progress > 0.3 ? 'bg-amber-500' : 'bg-danger-500',
                   )}
                   style={{ width: `${Math.max(progress * 100, 4)}%` }}
@@ -166,9 +166,12 @@ export function ProjectsPage() {
         })}
 
         {filtered.length === 0 && (
-          <div className="col-span-full surface p-10 text-center">
-            <div className="text-[14px] font-semibold text-ink-800">没有匹配的项目</div>
-            <div className="text-[12px] text-ink-500 mt-1.5">尝试调整筛选条件或清空搜索</div>
+          <div className="col-span-full surface p-12 text-center">
+            <div className="w-14 h-14 rounded-full bg-ink-100 mx-auto flex items-center justify-center mb-4">
+              <FolderKanban className="w-7 h-7 text-ink-400" />
+            </div>
+            <div className="text-[15px] font-semibold text-ink-800">没有匹配的项目</div>
+            <div className="text-[12px] text-ink-500 mt-2">尝试调整筛选条件或清空搜索，或创建一个新项目开始你的工作</div>
           </div>
         )}
       </div>
