@@ -4,7 +4,7 @@ import { ArrowLeft, CheckCircle2, ChevronRight, FileStack, Sparkles } from 'luci
 import { useStore, roleCan } from '@/store/useStore';
 import { PageHeader } from '@/components/TopBar';
 import { Chip } from '@/components/Badge';
-import { cn, formatDate } from '@/lib/utils';
+import { cn, formatDate, calculateRegulatoryDeadline, getDaysUntilDeadline } from '@/lib/utils';
 import { PROJECT_TYPE_LABEL, REGULATORY_RULE_LABEL, CASE_TYPE_LABEL, type ProjectType, type Template, type RegulatoryRule, type CaseType } from '@/types';
 
 const TYPE_DESC: Record<ProjectType, string> = {
@@ -156,7 +156,7 @@ export function NewProjectPage() {
               key={t.id}
               onClick={() => onSelectTemplate(t)}
               className={cn(
-                'relative text-left p-5 rounded-2xl border bg-gradient-to-b hover:shadow-pop hover:-translate-y-0.5 transition-all',
+                'relative text-left p-5 rounded-2xl border bg-gradient-to-b hover:shadow-pop hover:-translate-y-0.5 transition-[box-shadow,transform]',
                 TYPE_TONE[t.type],
               )}
             >
@@ -242,7 +242,7 @@ export function NewProjectPage() {
               </div>
               {selectedTpl?.type === 'ICSR' && (
                 <>
-                  <div className="field">
+                  <div className="field md:col-span-2">
                     <label className="field-label">Day 0 日期 <span className="text-danger-600">*</span></label>
                     <input
                       type="date"
@@ -271,6 +271,35 @@ export function NewProjectPage() {
                     </select>
                     <div className="text-[11px] text-ink-500 mt-1">将根据 Day 0 自动计算法规截止日期</div>
                   </div>
+                  {dayZero && (
+                    <div className="md:col-span-2 rounded-xl bg-gradient-to-r from-teal-50 to-cobalt-50 border border-teal-200/60 p-4">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-lg bg-white shadow-soft flex items-center justify-center shrink-0">
+                          <FileStack className="w-5 h-5 text-teal-600" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="text-[11px] uppercase tracking-widest text-teal-700 font-semibold mb-0.5">法规时限引擎</div>
+                          <div className="text-[13.5px] font-semibold text-ink-900">
+                            法定提交截止日：
+                            <span className="font-mono text-teal-700 ml-1">
+                              {calculateRegulatoryDeadline(dayZero, regulatoryRule) ?? '—'}
+                            </span>
+                          </div>
+                          <div className="text-[11.5px] text-ink-600 mt-0.5">
+                            {(() => {
+                              const deadline = calculateRegulatoryDeadline(dayZero, regulatoryRule);
+                              const days = deadline ? getDaysUntilDeadline(deadline) : null;
+                              if (days === null) return '';
+                              if (days < 0) return `已逾期 ${Math.abs(days)} 天`;
+                              if (days === 0) return '今日截止';
+                              return `距截止还有 ${days} 天`;
+                            })()}
+                          </div>
+                        </div>
+                        <Chip tone="teal" className="shrink-0">{REGULATORY_RULE_LABEL[regulatoryRule]}</Chip>
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
             </div>
