@@ -1,6 +1,7 @@
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { useStore, roleCan } from '@/store/useStore';
 import { Layout } from '@/components/Layout';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { LoginPage } from '@/pages/LoginPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { ProjectsPage } from '@/pages/ProjectsPage';
@@ -13,6 +14,8 @@ import { AIPage } from '@/pages/AIPage';
 import { VendorsPage } from '@/pages/VendorsPage';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { NotificationsPage } from '@/pages/NotificationsPage';
+import { RegulatoryCalendarPage } from '@/pages/RegulatoryCalendarPage';
+import { NotFoundPage } from '@/pages/NotFoundPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const me = useStore((s) => s.currentUser);
@@ -58,31 +61,34 @@ function CreateProjectRoute({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   return (
-    <Router>
-      <Routes>
-        <Route path="/login" element={<LoginPage />} />
-        <Route
-          path="/"
-          element={
-            <ProtectedRoute>
-              <Layout />
-            </ProtectedRoute>
-          }
-        >
-          <Route index element={<DashboardPage />} />
-          <Route path="projects" element={<ProjectsPage />} />
-          <Route path="projects/new" element={<CreateProjectRoute><NewProjectPage /></CreateProjectRoute>} />
-          <Route path="projects/:id" element={<ProjectDetailPage />} />
-          <Route path="tasks/:id" element={<TaskDetailPage />} />
-          <Route path="notifications" element={<NotificationsPage />} />
-          <Route path="templates" element={<TemplateRoute><TemplatesPage /></TemplateRoute>} />
-          <Route path="audit" element={<AuditRoute><AuditPage /></AuditRoute>} />
-          <Route path="ai" element={<AIPage />} />
-          <Route path="vendors" element={<VendorRoute><VendorsPage /></VendorRoute>} />
-          <Route path="settings" element={<SettingsRoute><SettingsPage /></SettingsRoute>} />
-        </Route>
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </Router>
+    <ErrorBoundary>
+      <Router>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route
+            path="/"
+            element={
+              <ProtectedRoute>
+                <Layout />
+              </ProtectedRoute>
+            }
+          >
+            <Route index element={<DashboardPage />} />
+            <Route path="projects" element={<ProjectsPage />} />
+            <Route path="projects/new" element={<CreateProjectRoute><NewProjectPage /></CreateProjectRoute>} />
+            <Route path="projects/:id" element={<ProjectDetailPage />} />
+            <Route path="tasks/:id" element={<TaskDetailPage />} />
+            <Route path="notifications" element={<NotificationsPage />} />
+            <Route path="calendar" element={<RegulatoryCalendarPage />} />
+            <Route path="templates" element={<TemplateRoute><TemplatesPage /></TemplateRoute>} />
+            <Route path="audit" element={<AuditRoute><AuditPage /></AuditRoute>} />
+            <Route path="ai" element={<AIPage />} />
+            <Route path="vendors" element={<VendorRoute><VendorsPage /></VendorRoute>} />
+            <Route path="settings" element={<SettingsRoute><SettingsPage /></SettingsRoute>} />
+          </Route>
+          <Route path="*" element={<NotFoundPage />} />
+        </Routes>
+      </Router>
+    </ErrorBoundary>
   );
 }
