@@ -1,7 +1,9 @@
+import { useState } from 'react';
 import { useStore } from '@/store/useStore';
 import { PageHeader } from '@/components/TopBar';
 import { Avatar, RoleChip } from '@/components/Avatar';
 import { Chip } from '@/components/Badge';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ROLE_LABEL, type Role } from '@/types';
 import { Bell, FileStack, RotateCcw, ShieldCheck, Users2 } from 'lucide-react';
 
@@ -13,6 +15,8 @@ export function SettingsPage() {
   const auditLogs = useStore((s) => s.auditLogs);
   const resetData = useStore((s) => s.resetData);
   const logout = useStore((s) => s.logout);
+
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   if (me.role !== 'ADMIN') {
     return (
@@ -27,10 +31,13 @@ export function SettingsPage() {
   const roles: Role[] = ['PM', 'PROCESSOR', 'PHYSICIAN', 'QA', 'VENDOR', 'ADMIN'];
 
   const handleReset = () => {
-    if (window.confirm('确定要重置所有演示数据并退出吗？此操作不可撤销。')) {
-      resetData();
-      logout();
-    }
+    setConfirmOpen(true);
+  };
+
+  const doReset = () => {
+    resetData();
+    logout();
+    setConfirmOpen(false);
   };
 
   return (
@@ -121,6 +128,16 @@ export function SettingsPage() {
           </div>
         </section>
       </div>
+
+      <ConfirmDialog
+        open={confirmOpen}
+        title="重置演示数据"
+        description="确定要重置所有演示数据并退出吗？此操作不可撤销，所有本地数据将被清除。"
+        variant="danger"
+        confirmText="重置并退出"
+        onConfirm={doReset}
+        onCancel={() => setConfirmOpen(false)}
+      />
     </>
   );
 }
