@@ -119,6 +119,7 @@ export type Project = {
   caseType?: CaseType;
   followUpCount: number;
   submissions: Submission[];
+  updatedAt: string;
 };
 
 export type Causality = 'RELATED' | 'POSSIBLY_RELATED' | 'UNRELATED' | 'PENDING';
@@ -236,7 +237,7 @@ export type Attachment = {
 export type AuditLog = {
   id: string;
   actorId: string;
-  objectType: 'TASK' | 'PROJECT' | 'TEMPLATE' | 'ATTACHMENT' | 'REVIEW' | 'EXPORT' | 'AI_DRAFT' | 'BATCH' | 'IMPORT';
+  objectType: 'TASK' | 'PROJECT' | 'TEMPLATE' | 'ATTACHMENT' | 'REVIEW' | 'EXPORT' | 'AI_DRAFT' | 'BATCH' | 'IMPORT' | 'SYSTEM';
   objectId: string;
   action: string;
   before?: unknown;
