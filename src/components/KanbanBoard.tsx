@@ -1,5 +1,6 @@
 import { useState, type DragEvent } from 'react';
-import { Ban, CalendarClock, GripVertical, Inbox } from 'lucide-react';
+import { Ban, CalendarClock, GripVertical } from 'lucide-react';
+import { EmptyState } from '@/components/EmptyState';
 import { useStore, roleCan } from '@/store/useStore';
 import { Avatar } from '@/components/Avatar';
 import { RiskTag } from '@/components/Badge';
@@ -61,23 +62,24 @@ export function KanbanBoard({ tasks, onTaskClick }: KanbanBoardProps) {
     return false;
   };
 
-  // Bug3修复: 卡片是否可拖动需检查是否存在向右的有效目标
+  // Bug3修复: 卡片是否可拖动需检查是否存在有效目标
   const isCardDraggable = (task: Task): boolean => {
     if (!me || task.blocked) return false;
     if (!canEditTask(task)) return false;
-    const fromIdx = COLUMNS.indexOf(task.status);
-    return COLUMNS.some((c, toIdx) => toIdx > fromIdx && canTransition(task.status, c));
+    return COLUMNS.some((c) => isDropAllowed(task, c));
   };
 
-  // 目标列是否允许放置：只允许从左向右拖拽（forward），且拖入 IN_REVIEW 需复核权限
+  // 目标列是否允许放置
+  // PRD 5.1: 默认只能从左向右，但 NEEDS_INFO 列例外（退回重处理/重提交复核是合法流转）
   const isDropAllowed = (task: Task | null, target: TaskStatus): boolean => {
     if (!task || !me || task.blocked) return false;
-    if (!canEditTask(task)) return false; // Bug5修复
+    if (!canEditTask(task)) return false;
     if (!canTransition(task.status, target)) return false;
-    // PRD 5.1: 只能从左侧列拖到右侧列，不允许反向拖拽
     const fromIdx = COLUMNS.indexOf(task.status);
     const toIdx = COLUMNS.indexOf(target);
-    if (toIdx <= fromIdx) return false;
+    // NEEDS_INFO 可以向左流转到 IN_PROGRESS 或 IN_REVIEW（退回重处理/重提交复核）
+    const isNeedsInfoBackward = task.status === 'NEEDS_INFO' && (target === 'IN_PROGRESS' || target === 'IN_REVIEW');
+    if (!isNeedsInfoBackward && toIdx <= fromIdx) return false;
     if (target === 'IN_REVIEW' && !canReview) return false;
     return true;
   };
@@ -123,15 +125,20 @@ export function KanbanBoard({ tasks, onTaskClick }: KanbanBoardProps) {
       pushToast('error', '该状态流转不被允许');
       return;
     }
-    // PRD 5.1: 只能从左侧列拖到右侧列
+    // PRD 5.1: 只能从左侧列拖到右侧列，但 NEEDS_INFO 可以向左流转
     const fromIdx = COLUMNS.indexOf(task.status);
     const toIdx = COLUMNS.indexOf(target);
-    if (toIdx <= fromIdx) {
+    const isNeedsInfoBackward = task.status === 'NEEDS_INFO' && (target === 'IN_PROGRESS' || target === 'IN_REVIEW');
+    if (!isNeedsInfoBackward && toIdx <= fromIdx) {
       pushToast('error', '看板视图仅允许向右拖拽（推进状态）');
       return;
     }
     if (target === 'IN_REVIEW' && !canReview) {
       pushToast('error', '权限不足，仅具备复核权限的角色可拖入「待复核」列');
+      return;
+    }
+    if (target === 'IN_REVIEW' && !task.reviewerId) {
+      pushToast('error', '该任务未指定复核人，请先在任务详情中设置复核人');
       return;
     }
     // PRD 5.1: 拖拽到「待复核」和「需补充」列时，弹窗要求填写说明
@@ -169,7 +176,7 @@ export function KanbanBoard({ tasks, onTaskClick }: KanbanBoardProps) {
         onDragEnd={draggable ? handleDragEnd : undefined}
         onClick={() => onTaskClick(task.id)}
         className={cn(
-          'group surface p-2.5 rounded-xl transition-all',
+          'group surface p-2.5 rounded-xl transition-[box-shadow,transform]',
           'hover:shadow-pop hover:-translate-y-0.5',
           draggable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
           isDragging && 'opacity-40 ring-2 ring-cobalt-400',
@@ -218,7 +225,7 @@ export function KanbanBoard({ tasks, onTaskClick }: KanbanBoardProps) {
         onDragLeave={(e) => handleDragLeave(e, status)}
         onDrop={(e) => handleDrop(e, status)}
         className={cn(
-          'surface flex flex-col min-h-[200px] transition-all',
+          'surface flex flex-col min-h-[200px] transition-[background-color,box-shadow,ring-width] min-w-[240px]',
           isHover && 'ring-2 ring-cobalt-400 bg-cobalt-50/50',
         )}
       >
@@ -235,9 +242,12 @@ export function KanbanBoard({ tasks, onTaskClick }: KanbanBoardProps) {
         </div>
         <div className="flex flex-col gap-2 p-2 overflow-y-auto scrollbar-thin max-h-[60vh] min-h-[120px] flex-1">
           {colTasks.length === 0 ? (
-            <div className="flex-1 flex items-center justify-center text-[11px] text-ink-400 py-6">
-              <Inbox className="w-3.5 h-3.5 mr-1" /> 暂无任务
-            </div>
+            <EmptyState
+              size="compact"
+              icon={Ban}
+              title="暂无任务"
+              description="拖拽任务到此处"
+            />
           ) : (
             colTasks.map((t) => renderCard(t, isCardDraggable(t)))
           )}
@@ -276,8 +286,26 @@ export function KanbanBoard({ tasks, onTaskClick }: KanbanBoardProps) {
   return (
     <div className="flex flex-col gap-3">
       {renderBlockedSection()}
-      <div className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-5 gap-3">
+      {/* 桌面端：5列弹性网格 */}
+      <div className="hidden md:grid md:grid-cols-5 gap-3">
         {COLUMNS.map(renderColumn)}
+      </div>
+      {/* 移动端：横向滚动列 */}
+      <div className="md:hidden flex gap-3 overflow-x-auto scrollbar-thin snap-x snap-mandatory pb-2 -mx-2 px-2">
+        {COLUMNS.map((status) => (
+          <div key={status} className="w-[85vw] shrink-0 snap-start">
+            {renderColumn(status)}
+          </div>
+        ))}
+      </div>
+      {/* 移动端滑动指示器 */}
+      <div className="md:hidden flex justify-center gap-1.5 mt-1">
+        {COLUMNS.map((status) => (
+          <div key={status} className={cn(
+            "w-1.5 h-1.5 rounded-full transition-colors",
+            dragOverCol === status ? "bg-cobalt-500" : "bg-ink-300"
+          )} />
+        ))}
       </div>
 
       {/* 拖拽说明弹窗 */}
