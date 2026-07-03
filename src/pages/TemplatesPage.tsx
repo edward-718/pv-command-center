@@ -37,7 +37,7 @@ export function TemplatesPage() {
               key={t.id}
               onClick={() => setSelectedId(t.id)}
               className={cn(
-                'w-full text-left p-3.5 rounded-xl border transition-all',
+                'w-full text-left p-3.5 rounded-xl border transition-[border-color,background-color,box-shadow]',
                 t.id === selectedId
                   ? 'border-teal-500/40 bg-teal-50/30 shadow-soft'
                   : 'border-ink-900/5 hover:border-ink-900/15 bg-white',
