@@ -96,7 +96,7 @@ export function AuditPage() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="搜索动作描述 / 对象 ID"
-            className="w-full bg-ink-900/[0.03] border border-transparent focus:border-cobalt-500/40 focus:bg-white rounded-lg pl-9 pr-3 py-1.5 text-[12.5px] outline-none transition-all"
+            className="w-full bg-ink-900/[0.03] border border-transparent focus:border-cobalt-500/40 focus:bg-white rounded-lg pl-9 pr-3 py-1.5 text-[12.5px] outline-none transition-[border-color,background-color]"
           />
         </div>
         <div className="flex items-center gap-1.5">
@@ -107,7 +107,7 @@ export function AuditPage() {
               key={t}
               onClick={() => setObjectType(t)}
               className={cn(
-                'chip transition-all',
+                'chip transition-[background-color,color,border-color]',
                 objectType === t
                   ? 'bg-ink-900 text-white border-ink-900'
                   : 'bg-ink-100 text-ink-600 border-ink-100 hover:bg-ink-200',
