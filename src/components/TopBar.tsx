@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, ChevronDown, LogOut, Search, Sparkles, RotateCcw } from 'lucide-react';
+import { Bell, ChevronDown, LogOut, Search, Sparkles, RotateCcw, AlertTriangle } from 'lucide-react';
 import { useStore, roleCan, selectVisibleProjects, selectVisibleTasks } from '@/store/useStore';
 import { ROLE_LABEL, type Role } from '@/types';
 import { Avatar } from './Avatar';
@@ -42,18 +42,6 @@ export function TopBar() {
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   const unread = myNotifs.filter((n) => n.status === 'UNREAD').length;
 
-  const notifCategoryTone: Record<string, string> = {
-    DEADLINE: 'bg-amber-500',
-    OVERDUE: 'bg-danger-500',
-    REVIEW: 'bg-cobalt-500',
-    EVIDENCE: 'bg-violet-500',
-    SUBMISSION: 'bg-teal-500',
-    SYSTEM: 'bg-ink-400',
-    COMMENT: 'bg-sky-500',
-    MENTION: 'bg-fuchsia-500',
-    TASK: 'bg-emerald-500',
-  };
-
   // 搜索结果
   const searchResults = search.trim() && me
     ? {
@@ -78,6 +66,9 @@ export function TopBar() {
   return (
     <header className="h-14 border-b border-ink-900/5 bg-white/70 backdrop-blur-sm flex items-center px-5 sticky top-0 z-30">
       <div className="flex-1 flex items-center gap-3">
+        <span className="chip text-[10.5px] bg-amber-50 text-amber-700 border-amber-200 shrink-0">
+          <Sparkles className="w-3 h-3" /> Demo 模式
+        </span>
         <div className="relative max-w-md w-full">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-ink-400" />
           <input
@@ -87,8 +78,11 @@ export function TopBar() {
               setSearchOpen(true);
             }}
             onFocus={() => setSearchOpen(true)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setSearchOpen(false);
+            }}
             placeholder="搜索项目、病例编号、任务标题…"
-            className="w-full bg-ink-900/[0.03] border border-transparent hover:border-ink-900/10 focus:border-cobalt-500/40 focus:bg-white focus:shadow-soft rounded-lg pl-9 pr-3 py-1.5 text-[13px] text-ink-800 placeholder:text-ink-400 transition-all outline-none"
+            className="w-full bg-ink-900/[0.03] border border-transparent hover:border-ink-900/10 focus:border-cobalt-500/40 focus:bg-white focus:shadow-soft rounded-lg pl-9 pr-3 py-1.5 text-[13px] text-ink-800 placeholder:text-ink-400 transition-[border-color,background-color,box-shadow] outline-none"
           />
 
           {searchOpen && search.trim() && searchResults && (
@@ -167,9 +161,17 @@ export function TopBar() {
             )}
           </button>
           {notifOpen && (
-            <div className="absolute right-0 top-full mt-1.5 w-[360px] surface p-2 z-40 animate-fade-in">
-              <div className="flex items-center justify-between px-2.5 pt-1.5 pb-2">
-                <div className="text-[12px] font-semibold text-ink-800">通知 · {unread} 未读</div>
+            <div className="absolute right-0 top-full mt-1.5 w-[400px] surface z-40 animate-fade-in shadow-xl rounded-xl">
+              {/* 头部：统计 + 快捷筛选 */}
+              <div className="flex items-center justify-between px-4 pt-3 pb-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-[13px] font-semibold text-ink-800">通知</span>
+                  {unread > 0 && (
+                    <span className="chip bg-danger-500 text-white border-0 text-[10px]">
+                      {unread} 未读
+                    </span>
+                  )}
+                </div>
                 <button
                   onClick={() => markAllNotificationsRead(me.id)}
                   className="text-[11px] text-cobalt-600 hover:underline"
@@ -177,47 +179,64 @@ export function TopBar() {
                   全部标为已读
                 </button>
               </div>
-              <div className="max-h-[400px] overflow-y-auto scrollbar-thin">
+
+              <div className="max-h-[420px] overflow-y-auto scrollbar-thin">
                 {myNotifs.length === 0 ? (
                   <div className="px-3 py-8 text-center text-[12px] text-ink-500">暂无通知</div>
                 ) : (
-                  myNotifs.map((n) => (
-                    <button
-                      key={n.id}
-                      onClick={() => {
-                        markNotificationRead(n.id);
-                        if (n.source && n.source !== 'system' && n.source !== 'batch') {
-                          if (n.category === 'SUBMISSION') {
-                            navigate(`/projects/${n.source}`);
-                          } else {
-                            navigate(`/tasks/${n.source}`);
-                          }
-                          setNotifOpen(false);
-                        } else {
-                          setNotifOpen(false);
-                        }
-                      }}
-                      className={cn(
-                        'w-full text-left px-2.5 py-2 rounded-md hover:bg-ink-900/[0.04] flex gap-2.5',
-                        n.status === 'UNREAD' && 'bg-cobalt-50/30',
-                      )}
-                    >
-                      <div
-                        className={cn(
-                          'w-1 self-stretch rounded-full',
-                          notifCategoryTone[n.category] ?? 'bg-ink-400',
+                  (() => {
+                    const urgent = myNotifs.filter((n) => n.category === 'OVERDUE' || n.category === 'REVIEW');
+                    const normal = myNotifs.filter((n) => n.category !== 'OVERDUE' && n.category !== 'REVIEW');
+                    return (
+                      <>
+                        {urgent.length > 0 && (
+                          <div className="px-3 py-1.5 bg-danger-50/50">
+                            <span className="text-[10px] font-semibold text-danger-700 uppercase tracking-wider flex items-center gap-1">
+                              <AlertTriangle className="w-3 h-3" /> 需立即处理 · {urgent.length}
+                            </span>
+                          </div>
                         )}
-                      />
-                      <div className="flex-1 min-w-0">
-                        <div className="text-[12.5px] text-ink-800 leading-snug">{n.content}</div>
-                        <div className="text-[10.5px] text-ink-500 mt-1 font-mono">
-                          {formatDate(n.createdAt, true)} · {relativeFromNow(n.createdAt)}
-                        </div>
-                      </div>
-                      {n.status === 'UNREAD' && <div className="w-1.5 h-1.5 rounded-full bg-cobalt-500 mt-1.5" />}
-                    </button>
-                  ))
+                        {urgent.map((n) => (
+                          <NotifItem
+                            key={n.id}
+                            n={n}
+                            variant="urgent"
+                            onClick={() => {
+                              markNotificationRead(n.id);
+                              navigateToSource(n, navigate, setNotifOpen);
+                            }}
+                          />
+                        ))}
+                        {normal.length > 0 && (
+                          <div className="px-3 py-1.5">
+                            <span className="text-[10px] font-semibold text-ink-500 uppercase tracking-wider">其他通知</span>
+                          </div>
+                        )}
+                        {normal.map((n) => (
+                          <NotifItem
+                            key={n.id}
+                            n={n}
+                            variant="normal"
+                            onClick={() => {
+                              markNotificationRead(n.id);
+                              navigateToSource(n, navigate, setNotifOpen);
+                            }}
+                          />
+                        ))}
+                      </>
+                    );
+                  })()
                 )}
+              </div>
+
+              {/* 底部：跳转完整通知中心 */}
+              <div className="px-4 py-2.5 border-t border-ink-900/5 text-center">
+                <button
+                  onClick={() => { navigate('/notifications'); setNotifOpen(false); }}
+                  className="text-[12px] text-cobalt-600 hover:underline"
+                >
+                  查看全部通知 →
+                </button>
               </div>
             </div>
           )}
@@ -294,6 +313,100 @@ export function TopBar() {
   );
 }
 
+// 通知项组件
+function NotifItem({
+  n,
+  variant,
+  onClick,
+}: {
+  n: { id: string; content: string; category: string; status: string; createdAt: string };
+  variant: 'urgent' | 'normal';
+  onClick: () => void;
+}) {
+  const notifCategoryTone: Record<string, string> = {
+    DEADLINE: 'bg-amber-500',
+    OVERDUE: 'bg-danger-500',
+    REVIEW: 'bg-cobalt-500',
+    EVIDENCE: 'bg-violet-500',
+    SUBMISSION: 'bg-teal-500',
+    SYSTEM: 'bg-ink-400',
+    COMMENT: 'bg-sky-500',
+    MENTION: 'bg-fuchsia-500',
+    TASK: 'bg-emerald-500',
+  };
+
+  const categoryLabel: Record<string, string> = {
+    DEADLINE: '截止提醒',
+    OVERDUE: '逾期',
+    REVIEW: '复核',
+    EVIDENCE: '证据',
+    SUBMISSION: '提交',
+    SYSTEM: '系统',
+    COMMENT: '评论',
+    MENTION: '提及',
+    TASK: '任务',
+  };
+
+  return (
+    <button
+      onClick={onClick}
+      className={cn(
+        'w-full text-left px-3 py-2.5 flex gap-3 transition-colors',
+        variant === 'urgent'
+          ? 'hover:bg-danger-50/30 border-l-2 border-l-danger-500'
+          : 'hover:bg-ink-900/[0.03] border-l-2 border-l-transparent',
+        n.status === 'UNREAD' && variant === 'normal' && 'bg-cobalt-50/20',
+      )}
+    >
+      <div
+        className={cn(
+          'w-8 h-8 rounded-lg flex items-center justify-center shrink-0',
+          notifCategoryTone[n.category] ? `${notifCategoryTone[n.category]}/10` : 'bg-ink-100',
+        )}
+      >
+        <div className={cn('w-2 h-2 rounded-full', notifCategoryTone[n.category] ?? 'bg-ink-400')} />
+      </div>
+      <div className="flex-1 min-w-0">
+        <div
+          className={cn(
+            'text-[12.5px] leading-snug',
+            n.status === 'UNREAD' ? 'font-semibold text-ink-900' : 'text-ink-700',
+          )}
+        >
+          {n.content}
+        </div>
+        <div className="flex items-center gap-2 mt-1">
+          <span className="chip text-[10px] bg-ink-100 text-ink-600">
+            {categoryLabel[n.category] ?? n.category}
+          </span>
+          <span className="text-[10.5px] text-ink-400 font-mono">
+            {relativeFromNow(n.createdAt)}
+          </span>
+        </div>
+      </div>
+      {n.status === 'UNREAD' && (
+        <div className="w-2 h-2 rounded-full bg-cobalt-500 mt-1 shrink-0" />
+      )}
+    </button>
+  );
+}
+
+// 通知跳转辅助函数
+function navigateToSource(
+  n: { category: string; source?: string },
+  navigate: ReturnType<typeof useNavigate>,
+  setNotifOpen: (v: boolean) => void,
+) {
+  if (n.source && n.source !== 'system' && n.source !== 'batch') {
+    if (n.category === 'SUBMISSION') {
+      navigate(`/projects/${n.source}`);
+    } else {
+      navigate(`/tasks/${n.source}`);
+    }
+  }
+  setNotifOpen(false);
+}
+
 export function PageHeader({
   title,
   subtitle,
@@ -308,10 +421,10 @@ export function PageHeader({
   return (
     <div className="flex items-start justify-between gap-6 mb-6">
       <div>
-        <h1 className="font-display text-[26px] font-semibold tracking-tight text-ink-900 leading-tight">
+        <h1 className="text-display leading-tight">
           {title}
         </h1>
-        {subtitle && <p className="text-[13.5px] text-ink-500 mt-1.5 max-w-2xl">{subtitle}</p>}
+        {subtitle && <p className="text-body mt-1.5 max-w-2xl">{subtitle}</p>}
         {meta && <div className="mt-3 flex items-center gap-2 flex-wrap">{meta}</div>}
       </div>
       {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
