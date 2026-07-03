@@ -15,6 +15,15 @@ const ROLE_DESC: Record<Role, string> = {
   ADMIN: '管理组织、角色、模板和系统配置。',
 };
 
+const ROLE_HIGHLIGHT: Record<Role, string> = {
+  PM: '✨ 推荐体验：从模板创建 ICSR 项目、看板视图拖拽、AI 周报生成',
+  PROCESSOR: '✨ 推荐体验：上传证据文件、任务状态流转、评论 @提及',
+  PHYSICIAN: '✨ 推荐体验：医学意见填写、严重性/因果性评估',
+  QA: '✨ 推荐体验：审计日志查询、审计包导出、证据完整度分析',
+  VENDOR: '✨ 推荐体验：受限项目访问、交付物上传',
+  ADMIN: '✨ 推荐体验：模板管理、角色权限、组织架构',
+};
+
 const ROLE_KEYS: Role[] = ['PM', 'PROCESSOR', 'PHYSICIAN', 'QA', 'VENDOR', 'ADMIN'];
 
 export function LoginPage() {
@@ -105,13 +114,26 @@ export function LoginPage() {
         </div>
 
         <div className="mb-6">
-          <div className="text-[12px] font-mono text-teal-700 mb-1.5">演示登录</div>
+          <div className="flex items-center gap-2 mb-2">
+            <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-medium">
+              <Sparkles className="w-3 h-3" /> Demo 演示模式
+            </div>
+            <div className="text-[12px] font-mono text-teal-700">演示登录</div>
+          </div>
           <h2 className="font-display text-[28px] font-semibold tracking-tight">
             选择一个角色进入工作台
           </h2>
           <p className="text-[13.5px] text-ink-500 mt-2 max-w-md">
             本演示版使用预设的 6 个账号展示不同角色看到的数据与可执行操作。点击任意身份即可进入。
           </p>
+        </div>
+
+        <div className="mb-4 p-3 bg-cobalt-50/60 rounded-xl border border-cobalt-100">
+          <div className="text-[12px] text-cobalt-800 leading-relaxed">
+            <span className="font-semibold">推荐体验：</span>建议以
+            <span className="font-semibold"> PM（林婉清）</span>身份进入，可体验最完整的功能链路（创建项目、任务管理、审计日志）。
+            也可切换其他角色查看权限差异。
+          </div>
         </div>
 
         <div className="space-y-2.5">
@@ -122,7 +144,7 @@ export function LoginPage() {
               <button
                 key={role}
                 onClick={() => handleLogin(user.id)}
-                className="w-full text-left surface-soft p-3.5 flex items-center gap-3.5 hover:shadow-panel hover:-translate-y-0.5 transition-all group"
+                className="w-full text-left surface-soft p-3.5 flex items-center gap-3.5 hover:shadow-panel hover:-translate-y-0.5 transition-[box-shadow,transform] group"
               >
                 <Avatar userId={user.id} size={40} />
                 <div className="flex-1 min-w-0">
@@ -133,6 +155,7 @@ export function LoginPage() {
                     <span className={cn('chip chip-mono', ROLE_TONE[role])}>{ROLE_LABEL[role]}</span>
                   </div>
                   <div className="text-[12px] text-ink-500 mt-1 leading-snug">{ROLE_DESC[role]}</div>
+                  <div className="text-[11px] text-cobalt-600 mt-1.5 leading-snug">{ROLE_HIGHLIGHT[role]}</div>
                 </div>
                 <div className="opacity-0 group-hover:opacity-100 text-[12px] text-teal-700 font-medium transition-opacity">
                   进入 →
