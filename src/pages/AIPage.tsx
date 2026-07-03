@@ -3,7 +3,8 @@ import { useStore, roleCan, selectVisibleProjects } from '@/store/useStore';
 import { PageHeader } from '@/components/TopBar';
 import { Chip } from '@/components/Badge';
 import { cn, formatDate, relativeFromNow } from '@/lib/utils';
-import { CheckCircle2, FileText, Sparkles, Wand2 } from 'lucide-react';
+import { CheckCircle2, FileText, Sparkles, Wand2, ShieldAlert, Lightbulb } from 'lucide-react';
+import { EmptyState } from '@/components/EmptyState';
 import { PROJECT_TYPE_LABEL, type AIDraft, type Project } from '@/types';
 
 type DraftKind = 'WEEKLY' | 'MEETING' | 'CAPA' | 'RISK';
@@ -90,7 +91,7 @@ export function AIPage() {
                   key={p.id}
                   onClick={() => setSelectedProject(p)}
                   className={cn(
-                    'w-full text-left px-3 py-2 rounded-lg border transition-all flex items-center gap-2',
+                    'w-full text-left px-3 py-2 rounded-lg border transition-[border-color,background-color] flex items-center gap-2',
                     selectedProject?.id === p.id
                       ? 'border-teal-500/40 bg-teal-50/30'
                       : 'border-ink-900/5 hover:border-ink-900/15',
@@ -116,7 +117,7 @@ export function AIPage() {
                   key={o.kind}
                   onClick={() => setKind(o.kind)}
                   className={cn(
-                    'text-left p-2.5 rounded-lg border transition-all',
+                    'text-left p-2.5 rounded-lg border transition-[border-color,background-color]',
                     kind === o.kind
                       ? 'border-cobalt-500/40 bg-cobalt-50/40'
                       : 'border-ink-900/5 hover:border-ink-900/15',
@@ -137,6 +138,24 @@ export function AIPage() {
             <Wand2 className="w-3.5 h-3.5" />
             {generating ? '生成中…' : '生成草稿'}
           </button>
+
+          <div className="space-y-1.5 pt-2 border-t border-ink-900/5">
+            <div className="text-[10px] uppercase tracking-widest text-ink-400">AI 合规边界</div>
+            <div className="flex flex-wrap gap-1">
+              <span className="chip text-[10px] bg-amber-50 text-amber-700 border-amber-200">
+                <ShieldAlert className="w-3 h-3" /> 不替代医学判断
+              </span>
+              <span className="chip text-[10px] bg-amber-50 text-amber-700 border-amber-200">
+                仅生成草稿
+              </span>
+              <span className="chip text-[10px] bg-amber-50 text-amber-700 border-amber-200">
+                需人工确认
+              </span>
+              <span className="chip text-[10px] bg-teal-50 text-teal-700 border-teal-200">
+                <CheckCircle2 className="w-3 h-3" /> 全流程留痕
+              </span>
+            </div>
+          </div>
 
           <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-[11.5px] text-amber-900 leading-relaxed">
             ⚠ AI 输出默认标记为<span className="font-semibold"> 草稿</span>，
@@ -175,16 +194,13 @@ export function AIPage() {
             </div>
           ) : (
             <div className="flex-1 flex items-center justify-center">
-              <div className="text-center max-w-sm">
-                <div className="w-12 h-12 rounded-2xl bg-cobalt-50 mx-auto flex items-center justify-center mb-3">
-                  <Sparkles className="w-5 h-5 text-cobalt-600" />
-                </div>
-                <div className="text-[14px] font-semibold text-ink-800">选择项目 + 草稿类型后开始生成</div>
-                <div className="text-[12px] text-ink-500 mt-2 leading-relaxed">
-                  AI 会从任务状态、证据、审计日志和近期评论中提取关键信息，
-                  不会改变任何任务状态或外发内容。
-                </div>
-              </div>
+              <EmptyState
+                icon={Lightbulb}
+                title="选择项目 + 草稿类型后开始生成"
+                description="AI 会从任务状态、证据、审计日志和近期评论中提取关键信息，生成周报、会议纪要、CAPA 初稿或风险摘要。不会改变任何任务状态或外发内容。"
+                tone="cobalt"
+                size="compact"
+              />
             </div>
           )}
         </section>
@@ -233,8 +249,14 @@ export function AIPage() {
               );
             })}
           {drafts.filter((d) => projects.some((p) => p.id === d.projectId)).length === 0 && (
-            <div className="col-span-full text-center py-8 text-[12.5px] text-ink-500">
-              暂无历史草稿
+            <div className="col-span-full">
+              <EmptyState
+                icon={FileText}
+                title="暂无历史草稿"
+                description="左侧选择项目并点击「生成草稿」，即可基于项目数据生成周报、会议纪要等草稿。生成的草稿将保存在此处，供后续查看和确认。"
+                tone="muted"
+                size="compact"
+              />
             </div>
           )}
         </div>
