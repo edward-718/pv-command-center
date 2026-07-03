@@ -79,6 +79,7 @@ type Store = {
     signalFlag?: boolean;
   }) => void;
   createFollowUpTask: (originalTaskId: string) => Task | null;
+  createTask: (projectId: string, data: { title: string; description?: string; assigneeId?: string; dueAt?: string; priority?: RiskLevel }) => Task | null;
 
   // 监管提交
   saveSubmission: (projectId: string, submission: Omit<import('@/types').Submission, 'id' | 'projectId' | 'createdBy' | 'createdAt' | 'updatedAt'> & { id?: string }) => import('@/types').Submission | null;
@@ -185,6 +186,10 @@ export const useStore = create<Store>()(
           get().pushToast('error', '提交至"已完成"需要由复核人确认，不能直接修改');
           return;
         }
+        if (status === 'IN_REVIEW' && !task.reviewerId) {
+          get().pushToast('error', '任务未指定复核人，无法提交待复核');
+          return;
+        }
         const before = { ...task };
         const now = new Date().toISOString();
         const updated: Task = { ...task, status, updatedAt: now };
@@ -199,12 +204,34 @@ export const useStore = create<Store>()(
         const dependentTasks = allTasks.filter(
           (t) => t.projectId === task.projectId && t.dependsOn?.includes(task.id),
         );
-        const unblockedTasks = dependentTasks.map((dt) => {
-          const remainingDeps = dt.dependsOn.filter(
-            (depId) => depId !== task.id && allTasks.find((t) => t.id === depId && t.status !== 'DONE'),
-          );
-          return { ...dt, blocked: remainingDeps.length > 0, updatedAt: now };
-        });
+        // 链式依赖传播：逐层检查下游任务的阻塞状态
+        let unblockedTasks: Task[] = [];
+        let pendingCheck = [...dependentTasks];
+        let checkedIds = new Set<string>();
+        let workingTasks = [...allTasks.map((t) => (t.id === taskId ? updated : t))];
+        while (pendingCheck.length > 0) {
+          const batch = pendingCheck;
+          pendingCheck = [];
+          for (const dt of batch) {
+            if (checkedIds.has(dt.id)) continue;
+            checkedIds.add(dt.id);
+            const remainingDeps = dt.dependsOn.filter(
+              (depId) => workingTasks.find((t) => t.id === depId && t.status !== 'DONE'),
+            );
+            const newBlocked = remainingDeps.length > 0;
+            const updatedDt = { ...dt, blocked: newBlocked, updatedAt: now };
+            unblockedTasks.push(updatedDt);
+            workingTasks = workingTasks.map((t) => (t.id === dt.id ? updatedDt : t));
+            if (dt.blocked && !newBlocked) {
+              const downstream = workingTasks.filter(
+                (t) => t.projectId === task.projectId && t.dependsOn?.includes(dt.id),
+              );
+              downstream.forEach((d) => {
+                if (!checkedIds.has(d.id)) pendingCheck.push(d);
+              });
+            }
+          }
+        }
         const newActivity = {
           id: uid('act'),
           userId: me.id,
@@ -238,8 +265,8 @@ export const useStore = create<Store>()(
         );
         const existingNotifications = get().notifications;
         const unblockedNotifications: Notification[] = unblockedTasks
-          .filter((ut, i) => {
-            const original = dependentTasks[i];
+          .filter((ut) => {
+            const original = allTasks.find((t) => t.id === ut.id);
             return original?.blocked && !ut.blocked;
           })
           .map((ut) => {
@@ -266,12 +293,33 @@ export const useStore = create<Store>()(
             };
           })
           .filter((n): n is Notification => n !== null);
+
+        // 进入待复核时通知复核人
+        const reviewNotifications: Notification[] = [];
+        if (status === 'IN_REVIEW' && before.status !== 'IN_REVIEW' && updated.reviewerId && updated.reviewerId !== me.id) {
+          const reviewKey = `${updated.reviewerId}-${updated.id}-REVIEW-requested`;
+          const reviewExists = existingNotifications.some((n) => {
+            const age = new Date(now).getTime() - new Date(n.createdAt).getTime();
+            return age < 24 * 60 * 60 * 1000 && n.category === 'REVIEW' && `${n.userId}-${n.source}-REVIEW-requested` === reviewKey;
+          });
+          if (!reviewExists) {
+            reviewNotifications.push({
+              id: uid('n'),
+              userId: updated.reviewerId,
+              source: updated.id,
+              category: 'REVIEW',
+              content: `【新复核】任务「${updated.title}」进入待复核`,
+              status: 'UNREAD',
+              createdAt: now,
+            });
+          }
+        }
         set({
           tasks: finalTasks,
           projects: updatedProjects,
           activities: [newActivity, ...get().activities].slice(0, 100),
           auditLogs: [newAuditLog, ...get().auditLogs],
-          notifications: [...unblockedNotifications, ...existingNotifications].slice(0, 200),
+          notifications: [...reviewNotifications, ...unblockedNotifications, ...existingNotifications].slice(0, 200),
         });
         get().generateNotifications();
       },
@@ -299,6 +347,12 @@ export const useStore = create<Store>()(
         }
         if (field === 'followUpRecords' && me.role !== 'PROCESSOR' && me.role !== 'PM' && me.role !== 'ADMIN' && me.role !== 'PHYSICIAN') {
           get().pushToast('error', '权限不足，无法修改随访记录');
+          return;
+        }
+        // 敏感字段只能由PM/ADMIN修改
+        const sensitiveFields = ['blocked', 'dependsOn', 'reviewerId', 'projectId', 'requiredEvidence', 'assigneeId'];
+        if (sensitiveFields.includes(String(field)) && me.role !== 'PM' && me.role !== 'ADMIN') {
+          get().pushToast('error', '权限不足，只有项目管理员可以修改该字段');
           return;
         }
         const isAssignee = me.id === task.assigneeId;
@@ -333,8 +387,24 @@ export const useStore = create<Store>()(
           createdAt: now,
         };
         const state = get();
+        let finalTasks = state.tasks.map((t) => (t.id === taskId ? updated : t));
+        let finalProjects = state.projects;
+
+        // 修改projectId时重新计算原项目和新项目的progress
+        if (field === 'projectId' && before.projectId !== value) {
+          const affectedIds = [before.projectId, String(value)].filter(Boolean);
+          finalProjects = state.projects.map((p) => {
+            if (!affectedIds.includes(p.id)) return p;
+            const pt = finalTasks.filter((t) => t.projectId === p.id);
+            const cc = pt.filter((t) => t.status === 'DONE').length;
+            const pg = pt.length > 0 ? Math.round((cc / pt.length) * 100) : 0;
+            return { ...p, progress: pg, updatedAt: now };
+          });
+        }
+
         set({
-          tasks: state.tasks.map((t) => (t.id === taskId ? updated : t)),
+          tasks: finalTasks,
+          projects: finalProjects,
           activities: [newActivity, ...state.activities].slice(0, 100),
           auditLogs: [
             {
@@ -646,19 +716,36 @@ export const useStore = create<Store>()(
           const dependentTasks = updatedTasks.filter(
             (t) => t.projectId === task.projectId && t.dependsOn?.includes(taskId),
           );
-          const unblockedTasks = dependentTasks.map((dt) => {
-            const remainingDeps = dt.dependsOn.filter(
-              (depId) => depId !== taskId && updatedTasks.find((t) => t.id === depId && t.status !== 'DONE'),
-            );
-            return { ...dt, blocked: remainingDeps.length > 0, updatedAt: now };
-          });
-          updatedTasks = updatedTasks.map((t) => {
-            const unblocked = unblockedTasks.find((u) => u.id === t.id);
-            return unblocked ?? t;
-          });
+          // 链式依赖传播：逐层检查下游任务阻塞状态
+          const unblockedTasks: Task[] = [];
+          let pendingCheck = [...dependentTasks];
+          let checkedIds = new Set<string>();
+          while (pendingCheck.length > 0) {
+            const batch = pendingCheck;
+            pendingCheck = [];
+            for (const dt of batch) {
+              if (checkedIds.has(dt.id)) continue;
+              checkedIds.add(dt.id);
+              const remainingDeps = dt.dependsOn.filter(
+                (depId) => updatedTasks.find((t) => t.id === depId && t.status !== 'DONE'),
+              );
+              const newBlocked = remainingDeps.length > 0;
+              const updatedDt = { ...dt, blocked: newBlocked, updatedAt: now };
+              unblockedTasks.push(updatedDt);
+              updatedTasks = updatedTasks.map((t) => (t.id === dt.id ? updatedDt : t));
+              if (dt.blocked && !newBlocked) {
+                const downstream = updatedTasks.filter(
+                  (t) => t.projectId === task.projectId && t.dependsOn?.includes(dt.id),
+                );
+                downstream.forEach((d) => {
+                  if (!checkedIds.has(d.id)) pendingCheck.push(d);
+                });
+              }
+            }
+          }
           unblockedNotifications = unblockedTasks
-            .filter((ut, i) => {
-              const original = dependentTasks[i];
+            .filter((ut) => {
+              const original = state.tasks.find((t) => t.id === ut.id);
               return original?.blocked && !ut.blocked;
             })
             .map((ut) => {
@@ -762,6 +849,7 @@ export const useStore = create<Store>()(
           caseType: input.caseType,
           followUpCount: 0,
           submissions: [],
+          updatedAt: now,
         };
         const startMs = Date.now();
         const regulatoryDeadline = calculateRegulatoryDeadline(
@@ -773,40 +861,65 @@ export const useStore = create<Store>()(
         templateNodes.forEach((n) => {
           taskIdMap.set(n.id, uid('t'));
         });
-        const newTasks: Task[] = templateNodes.map((n, i) => ({
-          id: taskIdMap.get(n.id)!,
-          projectId: id,
-          title: n.title,
-          description: n.description ?? '',
-          type: n.type,
-          status: 'NOT_STARTED' as TaskStatus,
-          priority: i === 0 ? 'P0' : i < 2 ? 'P1' : 'P2',
-          assigneeId: me.id,
-          reviewerId: me.role === 'PM' ? me.id : 'u-001',
-          dueAt: new Date(startMs + n.relativeDueDays * 24 * 60 * 60 * 1000).toISOString(),
-          riskLevel: 'MEDIUM' as const,
-          requiredEvidence: n.requiredEvidence,
-          evidenceUploaded: [],
-          product: input.product,
-          region: input.region,
-          dayZero: input.dayZero,
-          severity: undefined,
-          seriousness: undefined,
-          causality: undefined,
-          meddraPt: undefined,
-          meddraLlt: undefined,
-          createdAt: now,
-          updatedAt: now,
-          regulatoryDeadline,
-          dependsOn: (n.dependsOn || []).map((depId) => taskIdMap.get(depId)!).filter(Boolean),
-          blocked: (n.dependsOn || []).length > 0,
-          signalFlag: false,
-          followUpRound: 0,
-          followUpRecords: [],
-          followUpStatus: 'NONE' as const,
-          medicalOpinion: '',
-          customValues: {},
-        }));
+        const allUsers = get().users;
+        const findUserByRole = (role: Role) => allUsers.find((u) => u.role === role);
+        const qaUser = findUserByRole('QA');
+        const physicianUser = findUserByRole('PHYSICIAN');
+        const pmUser = findUserByRole('PM');
+
+        const newTasks: Task[] = templateNodes.map((n, i) => {
+          let assigneeId = me.id;
+          let reviewerId = qaUser?.id ?? 'u-001';
+
+          if (n.defaultRole === 'PROCESSOR') {
+            assigneeId = me.id;
+            reviewerId = qaUser?.id ?? me.id;
+          } else if (n.defaultRole === 'PHYSICIAN') {
+            assigneeId = physicianUser?.id ?? me.id;
+            reviewerId = pmUser?.id ?? me.id;
+          } else if (n.defaultRole === 'QA') {
+            assigneeId = qaUser?.id ?? me.id;
+            reviewerId = pmUser?.id ?? me.id;
+          } else if (n.defaultRole === 'PM') {
+            assigneeId = pmUser?.id ?? me.id;
+            reviewerId = me.id;
+          }
+
+          return {
+            id: taskIdMap.get(n.id)!,
+            projectId: id,
+            title: n.title,
+            description: n.description ?? '',
+            type: n.type,
+            status: 'NOT_STARTED' as TaskStatus,
+            priority: i === 0 ? 'P0' : i < 2 ? 'P1' : 'P2',
+            assigneeId,
+            reviewerId,
+            dueAt: new Date(startMs + n.relativeDueDays * 24 * 60 * 60 * 1000).toISOString(),
+            riskLevel: 'MEDIUM' as const,
+            requiredEvidence: n.requiredEvidence,
+            evidenceUploaded: [],
+            product: input.product,
+            region: input.region,
+            dayZero: input.dayZero,
+            severity: undefined,
+            seriousness: undefined,
+            causality: undefined,
+            meddraPt: undefined,
+            meddraLlt: undefined,
+            createdAt: now,
+            updatedAt: now,
+            regulatoryDeadline,
+            dependsOn: (n.dependsOn || []).map((depId) => taskIdMap.get(depId)!).filter(Boolean),
+            blocked: (n.dependsOn || []).length > 0,
+            signalFlag: false,
+            followUpRound: 0,
+            followUpRecords: [],
+            followUpStatus: 'NONE' as const,
+            medicalOpinion: '',
+            customValues: {},
+          };
+        });
         const newActivity = {
           id: uid('act'),
           userId: me.id,
@@ -1265,6 +1378,114 @@ export const useStore = create<Store>()(
         return newTask;
       },
 
+      createTask: (projectId, data) => {
+        const me = get().currentUser;
+        if (!me) return null;
+        if (me.role !== 'PM' && me.role !== 'ADMIN' && me.role !== 'PROCESSOR') {
+          get().pushToast('error', '权限不足，无法创建任务');
+          return null;
+        }
+        const project = get().projects.find((p) => p.id === projectId);
+        if (!project) {
+          get().pushToast('error', '项目不存在');
+          return null;
+        }
+        if (!data.title.trim()) {
+          get().pushToast('error', '请填写任务标题');
+          return null;
+        }
+        if (data.title.trim().length > 120) {
+          get().pushToast('error', '任务标题不能超过120个字符');
+          return null;
+        }
+        const now = new Date().toISOString();
+        const dueAt = data.dueAt
+          ? new Date(data.dueAt).toISOString()
+          : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+        const newTask: Task = {
+          id: uid('t'),
+          projectId,
+          title: data.title.trim(),
+          description: data.description?.trim() ?? '',
+          type: 'EXECUTION',
+          status: 'NOT_STARTED',
+          priority: 'P2',
+          assigneeId: data.assigneeId ?? me.id,
+          reviewerId: undefined,
+          dueAt,
+          caseId: undefined,
+          riskLevel: data.priority ?? 'MEDIUM',
+          requiredEvidence: [],
+          evidenceUploaded: [],
+          product: project.product,
+          region: project.region,
+          severity: undefined,
+          seriousness: undefined,
+          causality: undefined,
+          meddraPt: undefined,
+          meddraLlt: undefined,
+          dayZero: project.dayZero,
+          medicalOpinion: '',
+          followUpStatus: 'NONE',
+          createdAt: now,
+          updatedAt: now,
+          regulatoryDeadline: undefined,
+          dependsOn: [],
+          blocked: false,
+          signalFlag: false,
+          followUpRound: 0,
+          followUpRecords: [],
+          customValues: {},
+        };
+        const newActivity = {
+          id: uid('act'),
+          userId: me.id,
+          projectId,
+          taskId: newTask.id,
+          type: 'TASK_CREATE',
+          content: `创建任务「${newTask.title}」`,
+          createdAt: now,
+        };
+        const newAuditLog = {
+          id: uid('l'),
+          actorId: me.id,
+          objectType: 'TASK' as const,
+          objectId: newTask.id,
+          action: '创建任务',
+          after: newTask,
+          createdAt: now,
+        };
+        const state = get();
+        const allProjectTasks = [newTask, ...state.tasks].filter((t) => t.projectId === projectId);
+        const completedCount = allProjectTasks.filter((t) => t.status === 'DONE').length;
+        const progress = allProjectTasks.length > 0 ? Math.round((completedCount / allProjectTasks.length) * 100) : 0;
+        const updatedProjects = state.projects.map((p) =>
+          p.id === projectId ? { ...p, progress, updatedAt: now } : p,
+        );
+        let newNotifications: Notification[] = [];
+        if (newTask.assigneeId && newTask.assigneeId !== me.id) {
+          newNotifications.push({
+            id: uid('n'),
+            userId: newTask.assigneeId,
+            source: newTask.id,
+            category: 'SYSTEM',
+            content: `【新任务】「${newTask.title}」已分配给您`,
+            status: 'UNREAD',
+            createdAt: now,
+          });
+        }
+        set({
+          tasks: [newTask, ...state.tasks],
+          projects: updatedProjects,
+          activities: [newActivity, ...state.activities].slice(0, 100),
+          auditLogs: [newAuditLog, ...state.auditLogs],
+          notifications: [...newNotifications, ...state.notifications].slice(0, 200),
+        });
+        get().pushToast('success', `任务「${newTask.title}」已创建`);
+        get().generateNotifications();
+        return newTask;
+      },
+
       saveSubmission: (projectId, submission) => {
         const me = get().currentUser;
         if (!me) return null;
@@ -1633,19 +1854,24 @@ export const useStore = create<Store>()(
               return;
             }
           }
-          const riskRaw = row[Object.keys(row).find((k) => mapping[k] === 'riskLevel') || '']?.trim();
-          const riskLevel: RiskLevel = riskRaw === '高' ? 'HIGH' : riskRaw === '低' ? 'LOW' : 'MEDIUM';
+          const riskRaw = row[Object.keys(row).find((k) => mapping[k] === 'riskLevel') || '']?.trim().toUpperCase();
+          const riskLevel: RiskLevel = riskRaw === '高' || riskRaw === 'HIGH' ? 'HIGH' : riskRaw === '低' || riskRaw === 'LOW' ? 'LOW' : 'MEDIUM';
           const projectId = row[Object.keys(row).find((k) => mapping[k] === 'projectId') || '']?.trim();
           const visibleProjects = selectVisibleProjects(state, me);
           const visibleProjectIds = new Set(visibleProjects.map((p) => p.id));
-          const validProjectId = projectId && visibleProjectIds.has(projectId) ? projectId : visibleProjects[0]?.id;
+          // 支持ID或名称匹配项目
+          const projectByVal = visibleProjects.find((p) => p.id === projectId || p.name === projectId);
+          const validProjectId = projectByVal?.id ?? (projectId && visibleProjectIds.has(projectId) ? projectId : visibleProjects[0]?.id);
           if (!validProjectId) {
             errors.push({ row: rowNum, reason: '无法确定所属项目' });
             skippedCount++;
             return;
           }
           const assigneeId = row[Object.keys(row).find((k) => mapping[k] === 'assigneeId') || '']?.trim();
-          const validAssigneeId = assigneeId && state.users.some((u) => u.id === assigneeId) ? assigneeId : undefined;
+          // 支持ID或名称匹配用户
+          const assigneeByVal = state.users.find((u) => u.id === assigneeId || u.name === assigneeId);
+          const validAssigneeId = assigneeByVal?.id;
+          const projectObj = visibleProjects.find((p) => p.id === validProjectId);
           const description = row[Object.keys(row).find((k) => mapping[k] === 'description') || '']?.trim() || '';
           // Bug36: description长度限制
           if (description.length > 2000) {
@@ -1658,7 +1884,7 @@ export const useStore = create<Store>()(
             projectId: validProjectId,
             title,
             description,
-            type: 'CSV导入',
+            type: 'INTAKE',
             status: 'NOT_STARTED',
             priority: 'P2',
             assigneeId: validAssigneeId,
@@ -1666,6 +1892,11 @@ export const useStore = create<Store>()(
             riskLevel,
             requiredEvidence: [],
             evidenceUploaded: [],
+            product: projectObj?.product,
+            region: projectObj?.region,
+            dayZero: projectObj?.dayZero,
+            followUpStatus: 'NONE',
+            medicalOpinion: '',
             createdAt: now,
             updatedAt: now,
             dependsOn: [],
@@ -1764,6 +1995,18 @@ export const useStore = create<Store>()(
       },
 
       resetData: () => {
+        const now = new Date().toISOString();
+        const me = get().currentUser;
+        const resetAuditLog = {
+          id: uid('l'),
+          actorId: me?.id ?? 'system',
+          objectType: 'SYSTEM' as const,
+          objectId: 'reset',
+          action: '重置所有数据',
+          before: { userCount: get().users.length, projectCount: get().projects.length, taskCount: get().tasks.length },
+          after: { userCount: SEED.users.length, projectCount: SEED.projects.length, taskCount: SEED.tasks.length },
+          createdAt: now,
+        };
         set({
           currentUser: null,
           users: SEED.users,
@@ -1774,7 +2017,7 @@ export const useStore = create<Store>()(
           reviews: SEED.reviews,
           templates: SEED.templates,
           notifications: SEED.notifications,
-          auditLogs: SEED.auditLogs,
+          auditLogs: [resetAuditLog, ...SEED.auditLogs],
           aiDrafts: SEED.aiDrafts,
           activities: SEED.activities || [],
           savedFilters: [],
