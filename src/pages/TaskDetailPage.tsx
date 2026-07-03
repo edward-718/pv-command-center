@@ -2,9 +2,11 @@ import { useMemo, useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   ChevronRight,
+  Clock,
   Clock4,
   Download,
   FileText,
@@ -28,6 +30,7 @@ import {
 import { useStore, roleCan, selectVisibleTasks } from '@/store/useStore';
 import { PageHeader } from '@/components/TopBar';
 import { Avatar } from '@/components/Avatar';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import {
   Chip,
   PriorityTag,
@@ -121,6 +124,15 @@ export function TaskDetailPage() {
     notes: '',
   });
 
+  // ConfirmDialog 状态
+  const [confirmDialog, setConfirmDialog] = useState<{
+    open: boolean;
+    title: string;
+    description: string;
+    onConfirm: () => void;
+    variant?: 'danger' | 'warning' | 'default';
+  }>({ open: false, title: '', description: '', onConfirm: () => {} });
+
   useEffect(() => {
     if (task) {
       setSeriousness(task.seriousness);
@@ -144,6 +156,9 @@ export function TaskDetailPage() {
     if (!task) return [];
     return allTasks.filter((t) => task.dependsOn.includes(t.id));
   }, [allTasks, task]);
+
+  const blockingTaskId = predecessorTasks[0]?.id;
+  const blockingTaskTitle = predecessorTasks[0]?.title;
 
   const successorTasks = useMemo(() => {
     if (!task) return [];
@@ -209,10 +224,20 @@ export function TaskDetailPage() {
   };
 
   const onUpload = (evidenceKey?: string) => {
-    const sample = ['原始报告表.pdf', '随访记录.docx', '评估报告.pdf', 'CAPA计划.xlsx'];
-    const name = sample[Math.floor(Math.random() * sample.length)];
-    const size = 100_000 + Math.floor(Math.random() * 800_000);
-    uploadAttachment(task.id, name, size, 'application/pdf', evidenceKey);
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.accept = '.pdf,.doc,.docx,.xls,.xlsx,.txt,.png,.jpg,.jpeg';
+    input.onchange = (e) => {
+      const files = (e.target as HTMLInputElement).files;
+      if (!files || files.length === 0) return;
+      Array.from(files).forEach((file, idx) => {
+        setTimeout(() => {
+          uploadAttachment(task.id, file.name, file.size, file.type || 'application/octet-stream', evidenceKey);
+        }, idx * 100);
+      });
+    };
+    input.click();
   };
 
   const onSaveMedical = () => {
@@ -337,9 +362,16 @@ export function TaskDetailPage() {
 
   const onDeleteSubmission = (subId: string) => {
     if (!project) return;
-    if (confirm('确定要删除这条提交记录吗？')) {
-      deleteSubmission(project.id, subId);
-    }
+    setConfirmDialog({
+      open: true,
+      title: '删除提交记录',
+      description: '此操作不可撤销，相关审计日志仍将保留。',
+      variant: 'danger',
+      onConfirm: () => {
+        deleteSubmission(project.id, subId);
+        setConfirmDialog((d) => ({ ...d, open: false }));
+      },
+    });
   };
 
   const missingEvidence = getMissingEvidence(task.requiredEvidence, task.evidenceUploaded, allAttachments);
@@ -359,33 +391,65 @@ export function TaskDetailPage() {
       <div className="surface p-6 mb-5">
         <div className="flex items-start gap-4 flex-wrap">
           <div className="flex-1 min-w-0">
+            {/* 第一行：核心身份标识 */}
             <div className="flex items-center gap-2 mb-2 flex-wrap">
-              <PriorityTag p={task.priority} />
               <StatusBadge status={task.status} />
-              {task.blocked && (
-                <span className="chip chip-mono bg-danger-50 text-danger-700 border-danger-200 flex items-center gap-1">
-                  <Lock className="w-3 h-3" /> 阻塞
-                </span>
-              )}
-              {task.riskLevel === 'HIGH' && <RiskTag level="HIGH" />}
-              {task.severity && <SeverityTag severity={task.severity} />}
+              <PriorityTag p={task.priority} />
               {task.caseId && (
                 <span className="chip chip-mono bg-ink-900/[0.04] text-ink-700 border-ink-900/5">
                   {task.caseId}
                 </span>
               )}
-              {task.signalFlag && (
-                <span className="chip chip-mono bg-amber-50 text-amber-700 border-amber-200">
-                  ⚠ 信号标记
+            </div>
+
+            {/* 第二行：风险与警示 */}
+            <div className="flex items-center gap-2 mb-3 flex-wrap">
+              {task.blocked && (
+                <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200">
+                  <Lock className="w-4 h-4 text-amber-600" />
+                  <span className="text-[12.5px] text-amber-800">
+                    阻塞 · 等待 <span className="font-medium">{blockingTaskTitle}</span>
+                  </span>
+                  <button
+                    onClick={() => blockingTaskId && navigate(`/tasks/${blockingTaskId}`)}
+                    className="text-[11px] text-cobalt-600 hover:underline ml-auto"
+                  >
+                    查看前置任务 →
+                  </button>
+                </div>
+              )}
+              {task.riskLevel === 'HIGH' && !task.blocked && (
+                <span className="chip bg-danger-50 text-danger-700 border-danger-300 animate-pulse-border">
+                  <AlertTriangle className="w-3 h-3" /> 高风险
                 </span>
               )}
-              {task.followUpRound > 0 && (
-                <span className="chip chip-mono bg-cobalt-50 text-cobalt-700 border-cobalt-200">
-                  随访-{task.followUpRound}
-                </span>
+              {daysUntilRegDeadline !== undefined && daysUntilRegDeadline <= 3 && (
+                <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-danger-50 border border-danger-200 shadow-sm">
+                  <Clock className="w-4 h-4 text-danger-600 animate-pulse" />
+                  <span className="text-[13px] font-semibold text-danger-700">
+                    法规截止 · 剩 {daysUntilRegDeadline} 天
+                  </span>
+                </div>
               )}
             </div>
-            <h1 className="font-display text-[24px] font-semibold text-ink-900 leading-tight text-balance">
+
+            {/* 第三行：医学属性 */}
+            {(task.severity || task.signalFlag || task.followUpRound > 0) && (
+              <div className="flex items-center gap-2 mb-3 flex-wrap">
+                {task.severity && <SeverityTag severity={task.severity} />}
+                {task.signalFlag && (
+                  <span className="chip chip-mono bg-amber-50 text-amber-700 border-amber-200">
+                    ⚠ 信号标记
+                  </span>
+                )}
+                {task.followUpRound > 0 && (
+                  <span className="chip chip-mono bg-cobalt-50 text-cobalt-700 border-cobalt-200">
+                    随访-{task.followUpRound}
+                  </span>
+                )}
+              </div>
+            )}
+            <h1 className="text-display leading-tight text-balance">
               {task.title}
             </h1>
             <p className="text-[13px] text-ink-500 mt-2 max-w-2xl leading-relaxed">{task.description}</p>
@@ -612,7 +676,7 @@ export function TaskDetailPage() {
 
       {tab === 'comments' && (
         <section className="surface p-5 max-w-3xl">
-          <h3 className="font-display text-[15px] font-semibold mb-4">协作与评论</h3>
+          <h3 className="text-title mb-4">协作与评论</h3>
           <div className="space-y-3.5">
             {taskComments.map((c) => (
               <CommentItem key={c.id} c={c} users={users} />
@@ -646,7 +710,7 @@ export function TaskDetailPage() {
 
           {canEditMedical && (
             <div className="mt-6 pt-4 border-t border-ink-900/5">
-              <h3 className="font-display text-[14px] font-semibold mb-3">内部结论</h3>
+              <h3 className="text-title mb-3">内部结论</h3>
               <textarea
                 className="field-textarea min-h-[150px]"
                 value={medicalOpinion}
@@ -667,7 +731,7 @@ export function TaskDetailPage() {
       {tab === 'followup' && (
         <section className="surface p-5 max-w-3xl">
           <div className="flex items-center justify-between mb-4">
-            <h3 className="font-display text-[15px] font-semibold">随访管理</h3>
+            <h3 className="text-title">随访管理</h3>
             {(me.role === 'PM' || me.role === 'PROCESSOR' || me.role === 'ADMIN') && (
               <button onClick={onCreateFollowUp} className="btn btn-primary text-[12px]">
                 <Plus className="w-3.5 h-3.5" /> 创建随访任务
@@ -799,7 +863,7 @@ export function TaskDetailPage() {
 
       {tab === 'medical' && (
         <section className="surface p-5 max-w-3xl">
-          <h3 className="font-display text-[15px] font-semibold mb-4">医学评估</h3>
+          <h3 className="text-title mb-4">医学评估</h3>
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
             <KeyField label="Day 0" value={task.dayZero ? formatDate(task.dayZero) : '—'} />
@@ -810,7 +874,7 @@ export function TaskDetailPage() {
 
           <div className="space-y-5">
             <div>
-              <h4 className="font-display text-[14px] font-semibold mb-3">严重性评估</h4>
+              <h4 className="text-title mb-3">严重性评估</h4>
               <div className="flex flex-wrap gap-4">
                 {(['SERIOUS', 'NON_SERIOUS'] as const).map((val) => (
                   <label key={val} className="flex items-center gap-2 cursor-pointer">
@@ -832,7 +896,7 @@ export function TaskDetailPage() {
             </div>
 
             <div>
-              <h4 className="font-display text-[14px] font-semibold mb-3">严重程度</h4>
+              <h4 className="text-title mb-3">严重程度</h4>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 {(['MILD', 'MODERATE', 'SEVERE', 'LIFE_THREATENING'] as const).map((val) => (
                   <label key={val} className="flex items-center gap-2 cursor-pointer">
@@ -854,7 +918,7 @@ export function TaskDetailPage() {
             </div>
 
             <div>
-              <h4 className="font-display text-[14px] font-semibold mb-3">因果关系评估</h4>
+              <h4 className="text-title mb-3">因果关系评估</h4>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 {(Object.keys(CAUSALITY_LABEL) as Causality[]).map((val) => (
                   <label key={val} className="flex items-center gap-2 cursor-pointer">
@@ -874,32 +938,22 @@ export function TaskDetailPage() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="field">
-                <label className="field-label">MedDRA PT 编码</label>
-                <input
-                  type="text"
-                  className="field-input"
-                  value={meddraPt}
-                  onChange={(e) => setMeddraPt(e.target.value)}
-                  placeholder="例如：10012345"
-                  disabled={!canEditMedical}
-                />
-              </div>
-              <div className="field">
-                <label className="field-label">MedDRA LLT 编码</label>
-                <input
-                  type="text"
-                  className="field-input"
-                  value={meddraLlt}
-                  onChange={(e) => setMeddraLlt(e.target.value)}
-                  placeholder="例如：10012345"
-                  disabled={!canEditMedical}
-                />
-              </div>
+              <MedDRAInput
+                value={meddraPt}
+                onChange={setMeddraPt}
+                label="MedDRA PT 编码"
+                disabled={!canEditMedical}
+              />
+              <MedDRAInput
+                value={meddraLlt}
+                onChange={setMeddraLlt}
+                label="MedDRA LLT 编码"
+                disabled={!canEditMedical}
+              />
             </div>
 
             <div>
-              <h4 className="font-display text-[14px] font-semibold mb-2.5 flex items-center gap-2">
+              <h4 className="text-title mb-2.5 flex items-center gap-2">
                 <Pencil className="w-3.5 h-3.5 text-cobalt-600" /> 医学审评结论
               </h4>
               <textarea
@@ -937,9 +991,9 @@ export function TaskDetailPage() {
             )}
           </div>
 
-          <div className="mt-6 rounded-xl border border-dashed border-cobalt-200 bg-cobalt-50/30 p-3.5">
-            <h4 className="font-display text-[13px] font-semibold mb-2 flex items-center gap-2">
-              <Sparkles className="w-3.5 h-3.5 text-cobalt-600" /> AI 助手建议
+          <div className="mt-6 rounded-xl border border-dashed border-violet-200 bg-violet-50/30 p-3.5">
+            <h4 className="text-title mb-2 flex items-center gap-2">
+              <Sparkles className="w-3.5 h-3.5 text-violet-600" /> AI 助手建议
               <Chip tone="amber" className="text-[10px]">仅草稿</Chip>
             </h4>
             <p className="text-[12px] text-ink-700 leading-relaxed">
@@ -956,7 +1010,7 @@ export function TaskDetailPage() {
       {tab === 'regulatory' && (
         <section className="surface p-5 max-w-3xl">
           <div className="flex items-center justify-between mb-4">
-            <h3 className="font-display text-[15px] font-semibold">监管提交</h3>
+            <h3 className="text-title">监管提交</h3>
             {(me.role === 'PM' || me.role === 'PROCESSOR' || me.role === 'ADMIN') && (
               <button onClick={openAddSubmission} className="btn btn-primary text-[12px]">
                 <Plus className="w-3.5 h-3.5" /> 添加提交记录
@@ -1013,7 +1067,7 @@ export function TaskDetailPage() {
                             <>
                               <button
                                 onClick={(e) => { e.stopPropagation(); openEditSubmission(sub); }}
-                                className="p-1.5 text-ink-500 hover:text-cobalt-600 hover:bg-cobalt-50 rounded"
+                                className="p-1.5 text-ink-500 hover:text-sky-600 hover:bg-sky-50 rounded"
                               >
                                 <Edit2 className="w-3.5 h-3.5" />
                               </button>
@@ -1062,7 +1116,7 @@ export function TaskDetailPage() {
             )}
           </div>
 
-          <div className="rounded-lg border border-dashed border-cobalt-200 bg-cobalt-50/30 p-4">
+          <div className="rounded-lg border border-dashed border-sky-200 bg-sky-50/30 p-4">
             <h4 className="text-[12.5px] font-semibold text-ink-800 mb-2">提交提醒</h4>
             <ul className="text-[12px] text-ink-600 space-y-1 list-disc pl-4">
               <li>请确保在法规截止日期前完成所有必填证据收集</li>
@@ -1077,7 +1131,7 @@ export function TaskDetailPage() {
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
           <div className="surface w-full max-w-lg rounded-xl shadow-xl">
             <div className="flex items-center justify-between p-5 border-b border-ink-900/5">
-              <h3 className="font-display text-[16px] font-semibold">
+              <h3 className="text-title">
                 {editingSubmission ? '编辑提交记录' : '添加监管提交记录'}
               </h3>
               <button
@@ -1195,7 +1249,7 @@ export function TaskDetailPage() {
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_1fr] gap-5">
           <section className="surface p-5">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="font-display text-[15px] font-semibold">附件与证据</h3>
+              <h3 className="text-title">附件与证据</h3>
               {roleCan(me.role, 'upload') && !task.blocked && (
                 <button onClick={() => onUpload()} className="btn btn-primary text-[12px]">
                   <Upload className="w-3.5 h-3.5" /> 上传附件
@@ -1251,9 +1305,16 @@ export function TaskDetailPage() {
                           <button
                             className="text-ink-500 hover:text-danger-600"
                             onClick={() => {
-                              if (confirm(`确定要删除附件「${a.fileName}」吗？`)) {
-                                deleteAttachment(a.id);
-                              }
+                              setConfirmDialog({
+                                open: true,
+                                title: '删除附件',
+                                description: `确定要删除附件「${a.fileName}」吗？此操作不可撤销。`,
+                                variant: 'danger',
+                                onConfirm: () => {
+                                  deleteAttachment(a.id);
+                                  setConfirmDialog((d) => ({ ...d, open: false }));
+                                },
+                              });
                             }}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1276,7 +1337,7 @@ export function TaskDetailPage() {
 
           <section className="surface p-5 space-y-5">
             <div>
-              <h3 className="font-display text-[15px] font-semibold mb-3">质量复核</h3>
+              <h3 className="text-title mb-3">质量复核</h3>
               {!isReviewer && task.status !== 'IN_REVIEW' && (
                 <div className="text-[12.5px] text-ink-500 leading-relaxed">
                   复核将在任务进入"待复核"状态后开启。当前状态：<StatusBadge status={task.status} />
@@ -1359,7 +1420,7 @@ export function TaskDetailPage() {
                                 'chip text-[10.5px]',
                                 r.decision === 'APPROVED'
                                   ? 'bg-teal-50 text-teal-700 border-teal-200'
-                                  : 'bg-danger-500/10 text-danger-700 border-danger-500/30',
+                                  : 'bg-danger-50 text-danger-700 border-danger-200',
                               )}
                             >
                               {r.decision === 'APPROVED' ? '通过' : '退回'}
@@ -1378,7 +1439,7 @@ export function TaskDetailPage() {
             </div>
 
             <div>
-              <h3 className="font-display text-[15px] font-semibold mb-3">审计日志</h3>
+              <h3 className="text-title mb-3">审计日志</h3>
               <ol className="space-y-2.5 max-h-[300px] overflow-y-auto">
                 {taskAudit.slice(0, 30).map((l) => {
                   const actor = users.find((u) => u.id === l.actorId);
@@ -1404,6 +1465,16 @@ export function TaskDetailPage() {
           </section>
         </div>
       )}
+
+      {/* ConfirmDialog 全局确认弹窗 */}
+      <ConfirmDialog
+        open={confirmDialog.open}
+        title={confirmDialog.title}
+        description={confirmDialog.description}
+        variant={confirmDialog.variant}
+        onConfirm={confirmDialog.onConfirm}
+        onCancel={() => setConfirmDialog((d) => ({ ...d, open: false }))}
+      />
     </>
   );
 }
@@ -1463,6 +1534,66 @@ function CommentItem({ c, users }: { c: Comment; users: ReturnType<typeof useSto
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function MedDRAInput({
+  value,
+  onChange,
+  label,
+  disabled,
+}: {
+  value: string;
+  onChange: (val: string) => void;
+  label: string;
+  disabled?: boolean;
+}) {
+  const [error, setError] = useState<string | null>(null);
+
+  const validate = (val: string) => {
+    if (!val) return null;
+    if (!/^\d{8}$/.test(val)) {
+      return 'MedDRA 编码应为 8 位数字';
+    }
+    return null;
+  };
+
+  return (
+    <div className="field">
+      <label className="field-label flex items-center gap-1">
+        {label}
+        <span className="text-[10px] text-ink-400 font-normal">8位数字</span>
+      </label>
+      <input
+        type="text"
+        inputMode="numeric"
+        pattern="\d{8}"
+        maxLength={8}
+        className={cn(
+          'field-input font-mono',
+          error && 'border-danger-400 focus:border-danger-500 focus:ring-danger-200',
+          value && !error && 'border-teal-400 focus:border-teal-500',
+        )}
+        value={value}
+        onChange={(e) => {
+          const val = e.target.value.replace(/\D/g, '').slice(0, 8);
+          onChange(val);
+          setError(validate(val));
+        }}
+        placeholder="10012345"
+        disabled={disabled}
+      />
+      {error && (
+        <div className="flex items-center gap-1 mt-1 text-[11px] text-danger-600">
+          <AlertCircle className="w-3 h-3" /> {error}
+        </div>
+      )}
+      {value && !error && (
+        <div className="flex items-center gap-1 mt-1 text-[11px] text-teal-600">
+          <CheckCircle2 className="w-3 h-3" /> 格式有效
+        </div>
+      )}
     </div>
   );
 }
