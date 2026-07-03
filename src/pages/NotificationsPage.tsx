@@ -107,25 +107,46 @@ export function NotificationsPage() {
         }
       />
 
-      <div className="flex items-center gap-2 mb-5">
-        <Filter className="w-4 h-4 text-ink-500" />
+      <div className="flex items-center gap-4 mb-5">
+        <div className="flex items-center gap-2">
+          <Filter className="w-4 h-4 text-ink-500" />
+          <div className="flex items-center gap-1 flex-wrap">
+            {(['all', 'unread'] as FilterType[]).map((f) => (
+              <button
+                key={f}
+                onClick={() => setFilter(f)}
+                className={cn(
+                  'px-3 py-1.5 rounded-lg text-[12px] font-medium transition-[background-color,color]',
+                  filter === f
+                    ? 'bg-teal-600 text-white'
+                    : 'bg-ink-900/[0.04] text-ink-700 hover:bg-ink-900/[0.08]',
+                )}
+              >
+                {f === 'all' && '全部'}
+                {f === 'unread' && '未读'}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="flex items-center gap-1 flex-wrap">
-          {(['all', 'unread', ...Object.keys(CATEGORY_CONFIG)] as FilterType[]).map((f) => (
-            <button
-              key={f}
-              onClick={() => setFilter(f)}
-              className={cn(
-                'px-3 py-1.5 rounded-lg text-[12px] font-medium transition-all',
-                filter === f
-                  ? 'bg-teal-600 text-white'
-                  : 'bg-ink-900/[0.04] text-ink-700 hover:bg-ink-900/[0.08]',
-              )}
-            >
-              {f === 'all' && '全部'}
-              {f === 'unread' && '未读'}
-              {f !== 'all' && f !== 'unread' && CATEGORY_CONFIG[f as Notification['category']]?.label}
-            </button>
-          ))}
+          {Object.keys(CATEGORY_CONFIG).map((key) => {
+            const f = key as Notification['category'];
+            const config = CATEGORY_CONFIG[f];
+            return (
+              <button
+                key={f}
+                onClick={() => setFilter(f)}
+                className={cn(
+                  'px-3 py-1.5 rounded-lg text-[12px] font-medium transition-[background-color,color]',
+                  filter === f
+                    ? 'bg-cobalt-600 text-white'
+                    : 'bg-ink-900/[0.04] text-ink-700 hover:bg-ink-900/[0.08]',
+                )}
+              >
+                {config.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -135,7 +156,7 @@ export function NotificationsPage() {
             <BellOff className="w-7 h-7 text-ink-400" />
           </div>
           <div className="text-[15px] font-semibold text-ink-800">暂无通知</div>
-          <div className="text-[12px] text-ink-500 mt-2">系统会在任务即将到期、逾期或需要复核时发送通知</div>
+          <div className="text-[12px] text-ink-500 mt-2">一切尽在掌握中，系统会在任务即将到期、逾期或需要复核时发送通知</div>
         </div>
       ) : (
         <div className="space-y-3">
@@ -148,7 +169,7 @@ export function NotificationsPage() {
               <div
                 key={n.id}
                 className={cn(
-                  'surface p-4 rounded-xl border transition-all',
+                  'surface p-4 rounded-xl border transition-[border-color,background-color]',
                   n.status === 'UNREAD'
                     ? 'border-teal-500/30 bg-teal-50/20'
                     : 'border-ink-900/5',
