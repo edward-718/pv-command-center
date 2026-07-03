@@ -31,8 +31,8 @@ export function PriorityTag({ p }: { p: 'P0' | 'P1' | 'P2' }) {
 export function RiskTag({ level }: { level: 'LOW' | 'MEDIUM' | 'HIGH' }) {
   const tone = {
     LOW: 'bg-teal-50 text-teal-700 border-teal-200',
-    MEDIUM: 'bg-amber-500/10 text-amber-700 border-amber-500/30',
-    HIGH: 'bg-danger-500/10 text-danger-700 border-danger-500/30',
+    MEDIUM: 'bg-amber-50 text-amber-700 border-amber-200',
+    HIGH: 'bg-danger-50 text-danger-700 border-danger-200',
   }[level];
   const label = { LOW: '低风险', MEDIUM: '中风险', HIGH: '高风险' }[level];
   return <span className={cn('chip', tone)}>{label}</span>;
@@ -45,10 +45,10 @@ export function SeverityTag({
 }) {
   if (!severity) return null;
   const map = {
-    MILD: { tone: 'bg-ink-100 text-ink-700', label: '轻度' },
-    MODERATE: { tone: 'bg-amber-500/10 text-amber-700', label: '中度' },
-    SEVERE: { tone: 'bg-danger-500/10 text-danger-700', label: '重度' },
-    LIFE_THREATENING: { tone: 'bg-danger-600 text-white', label: '危及生命' },
+    MILD: { tone: 'bg-teal-50 text-teal-700 border-teal-200', label: '轻度' },
+    MODERATE: { tone: 'bg-amber-50 text-amber-700 border-amber-200', label: '中度' },
+    SEVERE: { tone: 'bg-amber-50 text-amber-700 border-amber-200', label: '重度' },
+    LIFE_THREATENING: { tone: 'bg-danger-50 text-danger-700 border-danger-200', label: '危及生命' },
   };
   const v = map[severity];
   return <span className={cn('chip', v.tone)}>严重性 · {v.label}</span>;
@@ -95,7 +95,7 @@ export function StatusFlowBar({ status }: { status: TaskStatus }) {
         );
       })}
       {isNeedsInfo && (
-        <div className="ml-2 chip bg-danger-500/10 text-danger-700 border-danger-500/30">
+        <div className="ml-2 chip bg-danger-50 text-danger-700 border-danger-200">
           <span className="dot bg-danger-500" />
           需补充
         </div>
