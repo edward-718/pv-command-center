@@ -14,7 +14,7 @@
 
 ---
 
-## ✨ 产品功能
+## 产品功能
 
 | 模块 | 说明 |
 | --- | --- |
@@ -31,7 +31,7 @@
 | **通知中心** | 任务分配、状态变更、复核提醒、逾期预警等消息统一管理 |
 | **监管时限** | 支持 NMPA / EMA / FDA 等多种监管时限规则配置，到期自动预警 |
 
-## 🚀 快速启动
+## 快速启动
 
 **环境要求**：Node.js ≥ 18
 
@@ -45,9 +45,9 @@ npm run dev
 # 浏览器打开 http://localhost:5173
 ```
 
-## 🧪 演示账号
+## 演示账号
 
-打开登录页后，可直接选择任一角色进入工作台，无需注册：
+打开登录页后，可直接选择任一角色进入工作台：
 
 | 角色 | 典型权限 |
 | --- | --- |
@@ -58,7 +58,7 @@ npm run dev
 | **CRO 供应商** | 仅能访问被分配的任务，受限视图 |
 | **系统管理员** | 管理组织、角色、模板、提醒规则 |
 
-## 📦 部署
+## 部署
 
 ### 构建
 
@@ -72,14 +72,13 @@ npm run build
 ### 部署方式
 
 - **Vercel / Netlify**：直接导入仓库即可，已配置 SPA 路由回退
-- **GitHub Pages**：仓库 → Settings → Pages → Source: GitHub Actions
 - **Docker**：
   ```bash
   npm run docker:build
   npm run docker:up
   ```
 
-## 🛠 技术栈
+## 技术栈
 
 | 层 | 选型 |
 | --- | --- |
@@ -92,39 +91,32 @@ npm run build
 | 后端 | Express 4 + TypeScript |
 | 字体 | Sora（展示）+ Manrope（正文）+ JetBrains Mono（编号/代码） |
 
-## 📂 项目结构
+## 项目结构
 
 ```
 PV项目管理/
 ├─ src/                       # 前端 React + Vite
-│  ├─ pages/                  # 页面（登录、驾驶舱、项目、任务、审计、AI、模板等）
-│  ├─ components/             # Layout / Sidebar / TopBar / Avatar / Badge / KanbanBoard
+│  ├─ pages/                  # 页面组件
+│  ├─ components/             # 公共组件
 │  ├─ store/                  # Zustand 状态管理
-│  ├─ data/seed.ts            # 预置演示数据
-│  ├─ types/index.ts          # TypeScript 类型定义
 │  ├─ hooks/                  # 自定义 Hook
-│  └─ lib/                    # 工具函数、API 客户端、CSV 导出
+│  └─ lib/                    # 工具函数
 ├─ api/                       # Express 后端
-│  ├─ routes/                 # auth / tasks / projects / audit / ai / users / templates
-│  ├─ middleware/             # 认证中间件
-│  ├─ services/               # 业务服务
-│  ├─ app.ts                  # 应用装配
-│  └─ server.ts               # 服务启动
+│  ├─ routes/                 # API 路由
+│  ├─ middleware/             # 中间件
+│  └─ services/               # 业务服务
 ├─ data/                      # JSON 数据文件
 ├─ index.html                 # HTML 入口
-├─ tailwind.config.js         # 主题配置
-├─ vercel.json                # Vercel 部署配置
-├─ docker-compose.yml         # Docker Compose 配置
 └─ package.json
 ```
 
-## 🔒 合规与安全
+## 合规与安全
 
-- **AI 输出均为草稿**：AI 生成的周报/纪要/CAPA 不直接改变任务状态，不自动外发，不替代医学判断；必须由有权限角色手动确认。
-- **审计日志不可擦除**：所有关键操作（登录、状态变更、评论、复核、导出）均写入审计日志，且对 QA/Admin 以外的角色只读。
-- **角色数据隔离**：不同角色只能看到权限范围内的项目和任务，供应商视图受限。
+- **AI 输出均为草稿**：AI 生成的周报/纪要/CAPA 不直接改变任务状态，不自动外发，不替代医学判断
+- **审计日志不可擦除**：所有关键操作均写入审计日志，且对 QA/Admin 以外的角色只读
+- **角色数据隔离**：不同角色只能看到权限范围内的项目和任务，供应商视图受限
 
-## ❓ 常见问题
+## 常见问题
 
 **Q：如何重置演示数据？**
 右上角用户菜单 → 「重置演示数据」。
@@ -132,6 +124,6 @@ PV项目管理/
 **Q：后端必须部署吗？**
 前端可独立运行。若需 API 服务、团队数据同步等能力，部署后端即可。
 
-## 📜 License
+## License
 
 MIT — 可自由修改与商用。
