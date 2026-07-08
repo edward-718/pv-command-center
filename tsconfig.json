@@ -22,19 +22,15 @@
     "noFallthroughCasesInSwitch": false,
     "noUncheckedSideEffectImports": false,
     "forceConsistentCasingInFileNames": false,
-    "baseUrl": "./",
+    "baseUrl": ".",
+    "ignoreDeprecations": "5.0",
     "paths": {
       "@/*": [
         "./src/*"
       ]
-    },
-    "types": [
-      "node",
-      "express"
-    ]
+    }
   },
   "include": [
-    "src",
-    "api"
+    "src"
   ]
 }
